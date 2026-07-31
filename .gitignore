@@ -1,0 +1,29 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Large data files (NetCDF)
+*.nc
+
+# Generated output
+output/
+
+# Generated images/plots
+*.png
+*.jpg
+*.jpeg
+
+# Configuration files with credentials
+config.yaml
+.env
+
+# IDE (keep .vscode/ if shared settings are desired; uncomment to ignore)
+# .vscode/
+
+# OS files
+Thumbs.db
+.DS_Store
