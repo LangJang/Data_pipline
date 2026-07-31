@@ -506,7 +506,7 @@ SCS_bottom_cmems.nc
 | `process_cmems.py` | 标准化处理：插值 (14 层) → 时间修复 → 压缩 |
 | `extract_cmems_bottom.py` | 海底数据层提取：逐格点最深有效值 → 0.05° 水平插值 → 独立数据集 |
 | `view.py` | NetCDF 数据查看与预览绘图 |
-| `downloader.py` | CMEMS 数据下载 |
+| `simple_download.py` | CMEMS 数据下载 |
 
 ### 原始脚本对照
 

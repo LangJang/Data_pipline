@@ -30,12 +30,9 @@ The pipeline ingests two independent oceanographic data sources and projects bot
                          │   0.25° × 50-75 lev   │
                          └──────────┬───────────┘
                                     │
-                    ┌───────────────┼───────────────┐
-                    ▼                               ▼
-            downloader.py                   simple_download.py
-           (config.yaml)                   (inline params)
-                    │                               │
-                    └───────────────┬───────────────┘
+                                    ▼
+                           simple_download.py
+                            (inline params)
                                     │
                                     ▼
                            process_cmems.py
@@ -84,7 +81,7 @@ The pipeline ingests two independent oceanographic data sources and projects bot
 
 | Step | Source | Script | Input | Output | Grid |
 |------|--------|--------|-------|--------|------|
-| Download | CMEMS | `downloader.py` | CMEMS API | `.nc` subset | 0.25° × variable depths |
+| Download | CMEMS | `simple_download.py` | CMEMS API | `.nc` subset | 0.25° × variable depths |
 | Interpolate | CMEMS | `process_cmems.py` step 1 | Raw `.nc` | `cmems_uniform.nc` | 0.05° × 14 depths |
 | Compress | CMEMS | `process_cmems.py` step 3 | Uniform `.nc` | Final `.nc` | 0.05° × 14 depths |
 | Bottom extract | CMEMS | `extract_cmems_bottom.py` | Raw `.nc` | `SCS_bottom_cmems.nc` | 0.05° × 2D (no depth) |
@@ -124,23 +121,17 @@ The pipeline ingests two independent oceanographic data sources and projects bot
 
 ## 3. CMEMS Processing Pipeline
 
-### 3.1 Data Download (`downloader.py`)
+### 3.1 Data Download (`simple_download.py`)
 
-Downloads subsets from CMEMS using a YAML-based configuration system.
-
-**Architecture:**
-- Reads `config.yaml` which defines datasets, variable groups, regions, and presets
-- Uses `copernicusmarine.subset()` API for spatial/temporal/variable subsetting
-- Supports interactive mode, CLI presets, and dry-run
+Downloads CMEMS data subsets using inline parameters — edit variables directly in the script.
 
 **Usage:**
 ```bash
-python downloader.py --list                              # List available configs
-python downloader.py --preset core_env --region scs_north --time 2020-01-01 2020-12-31
-python downloader.py --dry-run --preset fishery --depth 0 300
+python simple_download.py              # Download
+python simple_download.py --dry        # Dry-run (preview only)
 ```
 
-**Simplified alternative** (`simple_download.py`): Edit parameters directly in the script, no config file needed.
+Parameters configured at the top of the script: `DATASET_ID`, `VARIABLES`, time range, spatial bounding box, depth range, and output filename.
 
 ### 3.2 Unified Processing (`process_cmems.py`)
 
@@ -396,8 +387,7 @@ Variables: `{var}_bottom(time, lat, lon)`, `bottom_depth(lat, lon)`. No depth di
 
 | Script | Type | Description |
 |--------|------|-------------|
-| `downloader.py` | Data acquisition | CMEMS data downloader with config.yaml preset system |
-| `simple_download.py` | Data acquisition | Simplified downloader with inline parameters |
+| `simple_download.py` | Data acquisition | CMEMS downloader with inline parameters |
 | `process_cmems.py` | Processing | Unified 3-step CMEMS processor (interpolate → repair → compress) |
 | `extract_cmems_bottom.py` | Processing | CMEMS per-pixel deepest valid layer extractor |
 | `case_01_process_roms.py` | Processing | ROMS sigma→depth batch interpolator (Vtransform=2) |
@@ -439,7 +429,6 @@ numpy                       # Array computation
 scipy                       # Interpolation
 matplotlib >= 3.7.0         # Plotting
 cartopy >= 0.21.0           # Map projections
-pyyaml >= 6.0               # Config file parsing
 tqdm >= 4.66.0              # Progress bars
 ```
 
@@ -464,13 +453,6 @@ export CM_PASSWORD="your_password"
 # OR
 copernicusmarine login
 ```
-
-### Download Configuration (`config.yaml`)
-
-Not included in repository. Defines:
-- Dataset IDs and variable groups
-- Geographic regions (bounding boxes)
-- Download presets combining datasets + regions + depth ranges
 
 ---
 

@@ -19,16 +19,15 @@ All scripts expect this conda environment. Core dependencies: `copernicusmarine`
 ### Data source 1: CMEMS (Copernicus Marine)
 
 ```
-downloader.py                          # Download from CMEMS API
-  → 02_process_cmems.py                # Regrid to 0.05° + interpolate to standard depths
-    → compress_cmems.py                # float64→float32 + zlib compression → final output
+simple_download.py                     # Download from CMEMS API
+  → process_cmems.py                   # Regrid to 0.05° + interpolate to standard depths → compress
 ```
 
-**Downloader** (`downloader.py`): Requires `config.yaml` (not in repo — defines datasets, regions, presets). Auth via env vars `CM_USERNAME`/`CM_PASSWORD` or cached `copernicusmarine login`. Run `python downloader.py --list` to see available configs.
+**Downloader** (`simple_download.py`): Edit parameters directly in the script (dataset ID, variables, time range, spatial bounds, depth range, output filename). Auth via env vars `CM_USERNAME`/`CM_PASSWORD` or cached `copernicusmarine login`.
 
 ```
-python downloader.py --preset core_env --region scs_north --time 2020-01-01 2020-12-31
-python downloader.py --dry-run --preset fishery --region fishing_ground --time 2024-01-01 2024-06-30 --depth 0 300
+python simple_download.py              # Download
+python simple_download.py --dry        # Dry-run (preview only)
 ```
 
 **CMEMS processor** (`02_process_cmems.py`): Reads a raw CMEMS NetCDF, selects a time slice, then:
@@ -74,9 +73,9 @@ The 3-panel preview shows: (a) map at selected time+depth, (b) time series at ce
 
 - `check_input.py` — prints structure of ROMS and CMEMS input files side by side
 - `find.py` — opens a CMEMS dataset via `copernicusmarine.open_dataset()` to explore available variables
-- `debug.py` — repairs broken time coordinate in `./output/cmems_uniform.nc` (replaces with sequential int32 index)
-- `debug2.py` — quick dump of `cmems_uniform.nc` structure, time values, depth values, and file size
+- `look.py` — quick xarray dataset structure dump
 - `config.py` — centralized absolute paths for all input/output files (not a general config; just 5 path constants)
+- `legacy/` — superseded scripts: `02_process_cmems.py`, `compress_cmems.py`, `debug.py`, `debug2.py`, `depth_interp.py`
 
 ## Common depth levels
 

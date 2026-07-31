@@ -19,8 +19,7 @@ Downloading_CEMES/
 ├── requirements.txt                   # Python dependencies
 ├── config.py                          # Centralized file paths | 集中路径配置
 │
-├── downloader.py                      # CMEMS data downloader (config.yaml-based)
-├── simple_download.py                 # Simplified CMEMS downloader
+├── simple_download.py                 # CMEMS data downloader
 ├── process_cmems.py                   # CMEMS unified processor (3-step pipeline)
 ├── extract_cmems_bottom.py            # CMEMS bottom-layer extractor
 ├── case_01_process_roms.py            # ROMS sigma→depth interpolator
@@ -57,29 +56,18 @@ conda activate D:/PYTHON/envs/copernicus
 pip install -r requirements.txt
 ```
 
-Core dependencies: `copernicusmarine`, `xarray`, `netCDF4`, `numpy`, `scipy`, `matplotlib`, `cartopy`, `pyyaml`, `tqdm`
+Core dependencies: `copernicusmarine`, `xarray`, `netCDF4`, `numpy`, `scipy`, `matplotlib`, `cartopy`, `tqdm`
 
 ### 2. Download CMEMS Data | 下载 CMEMS 数据
 
+Edit parameters directly in `simple_download.py`, then run:
+
 ```bash
-# Interactive mode
-python downloader.py
-
-# List available presets
-python downloader.py --list
-
-# Download with a specific preset
-python downloader.py --preset core_env --region scs_north --time 2020-01-01 2020-12-31
-
-# Dry-run to check parameters
-python downloader.py --dry-run --preset fishery --region fishing_ground --time 2024-01-01 2024-06-30
-
-# Simplified downloader — edit parameters inside the script, then run
-python simple_download.py
-python simple_download.py --dry
+python simple_download.py              # Download
+python simple_download.py --dry        # Dry-run (preview only)
 ```
 
-Requires `config.yaml` (not in repo) and CMEMS credentials via `CM_USERNAME`/`CM_PASSWORD` env vars or `copernicusmarine login`.
+Requires CMEMS credentials via `CM_USERNAME`/`CM_PASSWORD` env vars or `copernicusmarine login`.
 
 ### 3. Process CMEMS Data | 处理 CMEMS 数据
 
@@ -147,11 +135,9 @@ python view.py output/*.nc --plot
 │  0.25° irregular grid, 50-75 depth levels                │
 └──────────────────────┬──────────────────────────────────┘
                        │
-          ┌────────────┴────────────┐
-          ▼                         ▼
-   downloader.py           simple_download.py
-          │                         │
-          └────────────┬────────────┘
+                       ▼
+              simple_download.py
+                       │
                        ▼
               process_cmems.py
          ┌──────┼──────┼──────┐
