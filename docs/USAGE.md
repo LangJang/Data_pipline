@@ -1,0 +1,166 @@
+# 使用手册 | Usage
+
+日常只需要记住四件事：**激活环境 → 把数据放进 `data/raw/` → 跑 `scs-pipeline <命令>` → 去 `data/processed/` 取结果**。
+
+---
+
+## 1. 准备
+
+```bash
+conda activate scs          # 环境已建好；没有则 conda create -n scs --clone base
+scs-pipeline --help         # 确认命令列表
+```
+
+如果 `scs-pipeline` 不在 PATH 里，用全路径：`D:\python\conda\envs\scs\Scripts\scs-pipeline.exe`，
+或 `python -m scs_pipeline <命令>`。
+
+**数据放哪里**（路径相对项目根，和你在哪个目录执行无关）：
+
+```
+data/raw/roms/      ROMS 日均文件   roms_avg_YYYYMMDDZ12.nc
+data/raw/cmems/     CMEMS 原始文件  SCS_BGC_*.nc
+data/processed/     所有产物
+data/interim/       中间文件（默认会自动删除）
+```
+
+---
+
+## 2. 三条主命令
+
+### `roms-depth` — ROMS sigma 坐标 → 15 层深度
+
+| 项 | 说明 |
+|---|---|
+| 输入 | `data/raw/roms/` 下所有匹配 `roms_avg_*Z12.nc` 的文件 |
+| 输出 | `data/processed/roms/同名文件`，含 temp/salt/u/v/w，`depth` 维 15 层 |
+| 耗时 | 单个 4.1 GB 文件约 **4–7 分钟**，产物 **1.35 GB** |
+| 重跑 | 已存在的产物默认 **跳过**，要重算加 `--overwrite` |
+
+```bash
+# 处理目录里全部文件
+scs-pipeline roms-depth
+
+# 只处理某几天
+scs-pipeline roms-depth --start-date 20210201 --end-date 20210205
+
+# 先看会处理哪些文件，不动数据
+scs-pipeline roms-depth --dry-run
+
+# 自定义目录
+scs-pipeline roms-depth -i E:\ROMS\daily\2021 -o D:\ROMS\depth
+```
+
+### `cmems-regrid` — CMEMS 插值到 0.05° × 14 层并压缩
+
+| 项 | 说明 |
+|---|---|
+| 输入 | 默认 `<cmems.raw_dir>/<cmems.download.output_filename>` |
+| 输出 | `data/processed/SCS_cmems_no3_po4_si.nc`（float32 + zlib 5） |
+| 内部 | 三步：时空插值 → 时间坐标修复 → 精度压缩，中间文件自动删 |
+
+```bash
+scs-pipeline cmems-regrid                      # 用配置里的默认路径/时间
+scs-pipeline cmems-regrid --dry-run            # 只打印参数
+scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_2023.nc -o data/processed/x.nc
+scs-pipeline cmems-regrid --time 2023-01-01 2023-06-30
+scs-pipeline cmems-regrid --resolution 0.1 --complevel 4
+scs-pipeline cmems-regrid --keep-temp          # 保留中间文件排查问题
+```
+
+### `cmems-bottom` — 提取每个格点的最深有效层
+
+| 项 | 说明 |
+|---|---|
+| 输入 | `cmems.datasets` 里列出的文件（都在 `data/raw/cmems/`） |
+| 输出 | `data/processed/SCS_bottom_cmems.nc`，无 depth 维，变量名 `{var}_bottom` |
+
+```bash
+scs-pipeline cmems-bottom
+scs-pipeline cmems-bottom --time 2023-01-01 2023-12-31
+scs-pipeline cmems-bottom -o data/processed/SCS_bottom_cmems.nc
+```
+
+### `download` / `probe` — 需要 `copernicusmarine`
+
+```bash
+scs-pipeline download --dry                    # 只预览参数
+scs-pipeline download                          # 按 configs/default.yaml 下载
+scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 看数据集有哪些变量
+```
+
+未安装时先 `pip install -e ".[download]"`。
+
+---
+
+## 3. 看结果
+
+```bash
+# 文件结构（维度、变量、坐标）
+scs-pipeline inspect data/processed/roms/roms_avg_20210201Z12.nc
+
+# 交互式三合一预览（需要 cartopy 海岸线，首次运行会联网下载！）
+scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc --var no3 --plot
+
+# ROMS 产物：静态四面板预览（纯 matplotlib，不联网）★推荐
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+
+# ROMS 产物：正确性检查（结构/坐标/层序/独立重算/填充）
+python scripts/check_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+```
+
+`check_roms_product.py` 任何一项 FAIL 时退出码为 1，适合放进批处理里当闸门。
+`preview_roms_product.py` 会在产物旁生成 `<产物名>_preview.png`。
+
+---
+
+## 4. 配置
+
+所有默认值在 `configs/default.yaml`（路径、14 个标准深度、分辨率、压缩级别、数据集清单、
+默认时间范围）。**本机专属路径**写进 `configs/local.yaml`，它会覆盖默认值：
+
+```bash
+copy configs\local.example.yaml configs\local.yaml
+```
+
+```yaml
+# configs/local.yaml 示例
+roms:
+  raw_dir: E:/ROMS/daily/2021
+  out_dir: D:/ROMS/depth
+```
+
+临时换一份配置：
+
+```bash
+scs-pipeline --config configs/my_case.yaml roms-depth
+```
+（`--config` 必须写在命令**前面**。）
+
+---
+
+## 5. 常见情况
+
+| 情况 | 做法 |
+|---|---|
+| 想重算已有产物 | 加 `--overwrite`（`roms-depth`） |
+| 处理到一半中断 | 直接重跑，已完成的会被跳过 |
+| 换了机器/目录 | 改 `configs/local.yaml`，或设 `SCS_PIPELINE_ROOT` |
+| 长任务看不到输出 | 别用 `2>&1 \| Tee-Object`，用 `python -u ... *> run.log` |
+| `preview` 卡住 | 它在联网下载 cartopy 海岸线；改用 `scripts/preview_roms_product.py` |
+| 跑测试 | `pytest`（或 `python tests/run.py`） |
+
+---
+
+## 6. 一次典型的一天
+
+```bash
+conda activate scs
+
+# 1. 新的一天 ROMS 文件放进 data/raw/roms/
+scs-pipeline roms-depth --dry-run                 # 确认会处理它
+scs-pipeline roms-depth --start-date 20210206 --end-date 20210206
+
+# 2. 检查 + 出图
+python scripts/check_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
+```

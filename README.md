@@ -175,6 +175,7 @@ python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.
 
 ## 文档 | Documentation
 
+- **[docs/USAGE.md](docs/USAGE.md)** — 使用手册：命令、参数、目录约定、常见情况
 - **[docs/PLAN-refactor.md](docs/PLAN-refactor.md)** — 现状梳理、问题清单与重构计划
 - **[docs/architecture.md](docs/architecture.md)** — 架构与技术参考
 - **[docs/CMEMS_processing.md](docs/CMEMS_processing.md)** — CMEMS 处理细节
