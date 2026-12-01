@@ -4,7 +4,7 @@
 
 从 CMEMS 3D 原始数据中，对每个水平格点独立寻找其**最深有效层**（最深非 NaN 的深度层）的值，水平双线性插值到 0.05° 均匀网格后输出为独立的 2D+time 数据集。该数据集与标准化 14 层产品 (`process_cmems.py` 输出) 配合使用，对应 ROMS 输出的 bottle 层。
 
-- **处理脚本**: `extract_cmems_bottom.py`
+- **处理脚本**: `scs-pipeline cmems-bottom`
 - **输入文件**: CMEMS 原始 3D NetCDF 文件（75 层或 50 层深度，取决于产品）
 - **输出目录**: `./output/`
 - **处理日期**: 2026-07-29
@@ -233,19 +233,19 @@ ncdump -v bottom_depth SCS_bottom_cmems.nc  # 查看海底深度范围
 
 ```bash
 # 默认配置 (全部文件, 全部时间, 1096 天)
-python extract_cmems_bottom.py
+scs-pipeline cmems-bottom
 
 # 预览参数
-python extract_cmems_bottom.py --dry-run
+scs-pipeline cmems-bottom --dry-run
 
 # 自定义输出路径
-python extract_cmems_bottom.py -o ./output/my_bottom.nc
+scs-pipeline cmems-bottom -o ./output/my_bottom.nc
 
 # 指定时间范围 (建议先用短时间段测试)
-python extract_cmems_bottom.py --time 2023-01-01 2023-01-31
+scs-pipeline cmems-bottom --time 2023-01-01 2023-01-31
 
 # 查看所有选项
-python extract_cmems_bottom.py --help
+scs-pipeline cmems-bottom --help
 ```
 
 ### 预估资源消耗
@@ -301,7 +301,7 @@ python extract_cmems_bottom.py --help
 
 ## 版本信息
 
-- **处理脚本**: `extract_cmems_bottom.py` v1.0
+- **处理脚本**: `scs-pipeline cmems-bottom` v1.0
 - **CMEMS 产品版本**: `cmems_mod_glo_bgc_my_0.25_P1M-m` (Reanalysis) + Analysis-Forecast
 - **生成时间**: 2026-07-29
 - **算法**: 向量化 argmax 最深有效层查找 + scipy RegularGridInterpolator 双线性水平插值

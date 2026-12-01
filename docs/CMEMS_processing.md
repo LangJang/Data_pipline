@@ -4,7 +4,7 @@
 
 将 Copernicus Marine (CMEMS) 全球海洋再分析产品的三维生化/物理变量从原始不规则网格插值到统一时空网格，并压缩存储。输出文件为规则经纬度网格 × 标准深度层的 NetCDF-4 文件，可直接与 ROMS 模型输出（经 `depth_interp.py` 处理后）进行对比分析。
 
-- **处理脚本**: `process_cmems.py`
+- **处理脚本**: `scs-pipeline cmems-regrid`
 - **输入文件**: CMEMS Global Ocean Biogeochemistry Reanalysis (`cmems_mod_glo_bgc_my_0.25_P1M-m`) 的 subset 下载产物
 - **输出目录**: `./output/`
 - **处理日期**: 2026-07-29
@@ -340,31 +340,31 @@ ncdump -v time SCS_cmems_no3_po4_si.nc | head -20
 
 ```bash
 # 默认配置运行 (修改脚本顶部 DEFAULT_* 变量后直接回车)
-python process_cmems.py
+scs-pipeline cmems-regrid
 
 # 指定输入/输出
-python process_cmems.py -i SCS_BGC_2023.nc -o ./output/SCS_final.nc
+scs-pipeline cmems-regrid -i SCS_BGC_2023.nc -o ./output/SCS_final.nc
 
 # 指定时间范围
-python process_cmems.py --time 2023-01-01 2023-12-31
+scs-pipeline cmems-regrid --time 2023-01-01 2023-12-31
 
 # 自定义分辨率
-python process_cmems.py --resolution 0.1
+scs-pipeline cmems-regrid --resolution 0.1
 
 # 自定义深度层 (每 50 m 一层)
-python process_cmems.py --depth-min 0 --depth-max 400 --depth-step 50
+scs-pipeline cmems-regrid --depth-min 0 --depth-max 400 --depth-step 50
 
 # 预览参数 (不实际处理)
-python process_cmems.py --dry-run
+scs-pipeline cmems-regrid --dry-run
 
 # 保留中间文件 (调试用)
-python process_cmems.py --keep-temp
+scs-pipeline cmems-regrid --keep-temp
 
-# 使用 config.py 中的路径
-python process_cmems.py --config-input
+# 使用本地覆盖配置中的路径
+scs-pipeline --config configs/local.yaml cmems-regrid
 
 # 查看所有选项
-python process_cmems.py --help
+scs-pipeline cmems-regrid --help
 ```
 
 ### 预估资源消耗
@@ -428,10 +428,10 @@ CMEMS 3D 数据中各格点的有效深度范围不同——浅水区最深有�
 ### 用法
 
 ```bash
-python extract_cmems_bottom.py                           # 默认配置 (全部文件, 全部时间)
-python extract_cmems_bottom.py --dry-run                  # 预览参数
-python extract_cmems_bottom.py -o ./output/SCS_bottom.nc  # 自定义输出路径
-python extract_cmems_bottom.py --time 2023-01-01 2023-12-31  # 指定时间范围
+scs-pipeline cmems-bottom                           # 默认配置 (全部文件, 全部时间)
+scs-pipeline cmems-bottom --dry-run                  # 预览参数
+scs-pipeline cmems-bottom -o ./output/SCS_bottom.nc  # 自定义输出路径
+scs-pipeline cmems-bottom --time 2023-01-01 2023-12-31  # 指定时间范围
 ```
 
 ### 输出文件结构
@@ -485,7 +485,7 @@ SCS_bottom_cmems.nc
 
 ## 版本信息
 
-- **处理脚本**: `process_cmems.py` v1.2
+- **处理脚本**: `scs-pipeline cmems-regrid` v1.2
 - **CMEMS 产品版本**: `cmems_mod_glo_bgc_my_0.25_P1M-m`
 - **生成时间**: 2026-07-29
 - **插值算法**: 三维线性插值 + 边界线性外推 (xarray `interp(method="linear", kwargs={"fill_value": "extrapolate"})`)

@@ -31,11 +31,11 @@ The pipeline ingests two independent oceanographic data sources and projects bot
                          └──────────┬───────────┘
                                     │
                                     ▼
-                           simple_download.py
-                            (inline params)
+                           download
+                            (params from config)
                                     │
                                     ▼
-                           process_cmems.py
+                           cmems-regrid
                     ┌──────────┼──────────┐
                     ▼          ▼          ▼
                Step 1      Step 2     Step 3
@@ -48,7 +48,7 @@ The pipeline ingests two independent oceanographic data sources and projects bot
                     │
                     ├──────────────────────┐
                     ▼                      ▼
-          extract_cmems_bottom.py    Standard 14-level
+          cmems-bottom    Standard 14-level
           (per-pixel deepest valid)  product
                     │                      │
                     └──────────┬───────────┘
@@ -82,9 +82,9 @@ The pipeline ingests two independent oceanographic data sources and projects bot
 | Step | Source | Script | Input | Output | Grid |
 |------|--------|--------|-------|--------|------|
 | Download | CMEMS | `simple_download.py` | CMEMS API | `.nc` subset | 0.25° × variable depths |
-| Interpolate | CMEMS | `process_cmems.py` step 1 | Raw `.nc` | `cmems_uniform.nc` | 0.05° × 14 depths |
-| Compress | CMEMS | `process_cmems.py` step 3 | Uniform `.nc` | Final `.nc` | 0.05° × 14 depths |
-| Bottom extract | CMEMS | `extract_cmems_bottom.py` | Raw `.nc` | `SCS_bottom_cmems.nc` | 0.05° × 2D (no depth) |
+| Interpolate | CMEMS | `cmems/regrid.py` step 1 | Raw `.nc` | `cmems_uniform.nc` | 0.05° × 14 depths |
+| Compress | CMEMS | `cmems/regrid.py` step 3 | Uniform `.nc` | Final `.nc` | 0.05° × 14 depths |
+| Bottom extract | CMEMS | `cmems/bottom.py` | Raw `.nc` | `SCS_bottom_cmems.nc` | 0.05° × 2D (no depth) |
 | Depth interp | ROMS | `case_01_process_roms.py` | ROMS avg `.nc` | Depth-interpolated `.nc` | Native × 15 depths |
 
 ---
@@ -133,7 +133,7 @@ python simple_download.py --dry        # Dry-run (preview only)
 
 Parameters configured at the top of the script: `DATASET_ID`, `VARIABLES`, time range, spatial bounding box, depth range, and output filename.
 
-### 3.2 Unified Processing (`process_cmems.py`)
+### 3.2 Unified Processing (`src/scs_pipeline/cmems/regrid.py`)
 
 Three steps run sequentially in a single invocation:
 
@@ -167,22 +167,24 @@ The low-level netCDF4 library write path can corrupt datetime64 time coordinates
 - **zlib level-5 compression** with **shuffle filter** enabled
 - Typical compression ratio: 2–3× for biogeochemical fields
 
-### 3.3 Legacy Scripts (in `legacy/`)
+### 3.3 Legacy Scripts (removed)
 
-These were the original standalone implementations, now unified in `process_cmems.py`:
+The original standalone implementations were unified into
+`src/scs_pipeline/cmems/regrid.py`. They no longer exist in the working tree;
+the git tag `pre-refactor` still contains them.
 
 | Legacy Script | Function | Superseded By |
 |---------------|----------|---------------|
-| `02_process_cmems.py` | Spatial + vertical interpolation | `process_cmems.py` step 1 |
-| `debug.py` | Time coordinate repair | `process_cmems.py` step 2 |
-| `compress_cmems.py` | Precision compression | `process_cmems.py` step 3 |
-| `debug2.py` | Quick dataset structure dump | `view.py` |
+| `02_process_cmems.py` | Spatial + vertical interpolation | `cmems/regrid.py` step 1 |
+| `debug.py` | Time coordinate repair | `cmems/regrid.py` step 2 |
+| `compress_cmems.py` | Precision compression | `cmems/regrid.py` step 3 |
+| `debug2.py` | Quick dataset structure dump | `viz/preview.py` |
 
 ---
 
 ## 4. ROMS Processing Pipeline
 
-### 4.1 Sigma-to-Z Depth Interpolation (`case_01_process_roms.py`)
+### 4.1 Sigma-to-Z Depth Interpolation (`src/scs_pipeline/roms/depth.py`)
 
 Converts ROMS terrain-following sigma-coordinate output to fixed-depth levels.
 
@@ -233,7 +235,7 @@ ROMS uses a staggered Arakawa-C grid where variables are defined at different sp
 
 ## 5. Bottom Layer Extraction
 
-### 5.1 CMEMS Bottom Extraction (`extract_cmems_bottom.py`)
+### 5.1 CMEMS Bottom Extraction (`src/scs_pipeline/cmems/bottom.py`)
 
 CMEMS uses z-level vertical coordinates. A key challenge: each horizontal grid point has a different deepest valid depth layer — shallow areas (~12 m) vs deep basins (~5700 m). Simply taking `depth[-1]` fails because deep layers are NaN over shallow topography.
 
