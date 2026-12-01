@@ -90,6 +90,13 @@ python scripts/check_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
 
 Checks structure, coordinates, **layer orientation**, an independent re-interpolation over a sampled window (tolerance 5e-3), and fill coverage. Exit code 1 on any FAIL. Run it after every change to `roms/depth.py`.
 
+```bash
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+```
+
+Writes `<product>_preview.png` next to the product (surface / 200 m / 400 m maps +
+a centre-point profile). Pure matplotlib — no cartopy, no network.
+
 ## Performance (measured on this machine, 2026-12-01)
 
 - **ROMS**, one daily file (4.1 GB, 1668×2340×45, 5 variables) → 15 depth levels:

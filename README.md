@@ -165,6 +165,14 @@ python scripts/check_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
 检查维度/深度坐标、与原始文件的坐标一致性、**层序方向**、独立重算的垂向插值误差、填充覆盖；
 任何一项 FAIL 时退出码为 1。改过 `roms/depth.py` 后都应跑一遍。
 
+出预览图（纯 matplotlib，不联网、不依赖 cartopy）：
+
+```bash
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+```
+
+生成同目录 `<产物名>_preview.png`：表层 / 200 m / 400 m 水平分布 + 中心点的垂向剖面。
+
 ## 文档 | Documentation
 
 - **[docs/PLAN-refactor.md](docs/PLAN-refactor.md)** — 现状梳理、问题清单与重构计划
