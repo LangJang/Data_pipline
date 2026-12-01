@@ -34,6 +34,27 @@ D:\python\conda\envs\scs\python.exe -m scs_pipeline roms-depth --dry-run
 如果连 `conda activate` 都报错，先初始化一次：`conda init powershell`（cmd 用 `conda init cmd.exe`），
 然后重开终端。
 
+### 激活后仍然“找不到命令”？先看执行策略
+
+Windows 上 `conda activate` 依赖 `Conda.psm1`；如果 PowerShell 的执行策略是默认的 `Restricted`，
+这个模块加载会被拒绝，**激活会静默失败**——不报错，但 PATH 没变，`scs-pipeline` 自然找不到。
+判断方法（激活后执行）：
+
+```powershell
+$env:CONDA_DEFAULT_ENV      # 应为 scs；为空说明激活没生效
+Get-ExecutionPolicy -List   # 全部 Undefined/Restricted 就是这个问题
+```
+
+一次性修好（不需要管理员权限，可随时用 `Set-ExecutionPolicy -Scope CurrentUser Undefined` 还原）：
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+重开终端 → `conda activate scs`（提示符出现 `(scs)`）→ `scs-pipeline --help` 就正常了。
+
+不想改策略的话，用上面 B 或 C 两种方式即可，完全不需要激活。
+
 **数据放哪里**（路径相对项目根，和你在哪个目录执行无关）：
 
 ```
