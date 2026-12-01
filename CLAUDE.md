@@ -71,6 +71,7 @@ Product filenames are unchanged from the pre-refactor pipeline (e.g. `SCS_cmems_
 - **ROMS output has 15 levels**, not 16: 0 m surface + 13 interpolated depths + 1 bottom layer (`depth = -99999`). Indices 0–13 align with CMEMS; index 14 is ROMS-only.
 - **Missing values**: CMEMS products use `NaN`; ROMS arrays use `float32(1e37)` and the `-99999` depth flag.
 - **ROMS geometry**: sigma (terrain-following) on Arakawa-C; RHO/U/V/W grids each interpolate on their own horizontal grid. Depth comes from `zeta`, `h`, `s`, `Cs`, `hc` via Vtransform=2: `z = ζ + (ζ + h) * (hc·σ + h·Cs(σ)) / (hc + h)`.
+- **ROMS vertical order**: in the real files `s_rho` runs **bottom → top** (−0.99 → −0.01), but `interp_to_depth_levels` assumes `data[0]` is the surface layer and `z` decreasing. `process_file` normalizes with `flip_vertical` (`s_rho[::-1]` + `data[::-1]`). **Do not remove that flip** — without it every interpolated level collapses to the bottom value and level 0 becomes the deepest layer (this actually happened; see `docs/PLAN-refactor.md`).
 
 ## Tests
 
@@ -79,7 +80,15 @@ pytest                   # supported entry point (config in pyproject.toml)
 python tests/run.py      # fallback runner when pytest is unavailable
 ```
 
-`tests/test_constants.py` is the contract test for depth grids and for `configs/default.yaml` staying in sync with `constants.py`.
+`tests/test_constants.py` is the contract test for depth grids and for `configs/default.yaml` staying in sync with `constants.py`. `tests/test_depth_interp.py` pins the vertical-interpolation semantics on a synthetic linear profile.
+
+## Verifying a ROMS product
+
+```bash
+python scripts/check_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+```
+
+Checks structure, coordinates, **layer orientation**, an independent re-interpolation over a sampled window (tolerance 5e-3), and fill coverage. Exit code 1 on any FAIL. Run it after every change to `roms/depth.py`.
 
 ## Performance (measured on this machine, 2026-12-01)
 

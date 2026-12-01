@@ -297,6 +297,18 @@ def process_file(input_path, output_path):
         s_w = src.variables['s_w'][:].astype(np.float32)
         hc = float(src.variables['hc'][:])
 
+        # --- 统一垂向顺序为「表层在前」 ---
+        # ROMS 文件里的 s_rho 是负数、由深到浅递增（-0.99 → -0.01），但
+        # interp_to_depth_levels 假定 data_3d[0] 是表层、z_3d 由浅到深递减。
+        # 若不翻转，第 0 层会取到底层值、所有插值层都退化成同一个值。
+        # 翻转 s/Cs 的同时，下方每个 3D 变量也要同步翻转（data[::-1]）。
+        flip_vertical = bool(s_rho[0] < s_rho[-1])
+        if flip_vertical:
+            s_rho = s_rho[::-1].copy()
+            Cs_r = Cs_r[::-1].copy()
+            s_w = s_w[::-1].copy()
+            Cs_w = Cs_w[::-1].copy()
+
         # Read masks for U, V points
         mask_u = src.variables['mask_u'][:].astype(np.int32)
         mask_v = src.variables['mask_v'][:].astype(np.int32)
@@ -407,6 +419,8 @@ def process_file(input_path, output_path):
 
             sv = src.variables[var_name]
             data = sv[0, :, :, :].astype(np.float32)  # (ns, ny, nx)
+            if flip_vertical:
+                data = data[::-1, :, :].copy()        # 与 s/Cs 的翻转保持一致
 
             grid = var_cfg['grid']
             if var_name == 'w':

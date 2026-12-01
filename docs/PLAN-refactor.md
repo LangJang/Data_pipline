@@ -26,13 +26,25 @@
 5. **`legacy/` 整体删除**（含 96% 重复的 `depth_interp.py`），git 历史与 `pre-refactor` 标签保留。
 
 **实测更新（2026-12-01，合成数据跑通全链）**
-
 - 用 12 层 × 17×17 的合成 CMEMS 文件跑完 `cmems-regrid` 三步：输出 14 层 × 82×81，压缩率 63%，耗时 1.0 s。
 - 时间轴**实测解码正确**（`units = days since 2023-01-01`，值 0/1/2 → 2023-01-01/02/03）：`units` 是 step1 里 xarray 首次写盘时自动设成"距首个时间步"，step2 只改数值，两者配合等价。§2.2 中"units 可能未设置"一条据此修正——真正的风险只剩 `bottom.py` 硬编码的 `2023-01-01`。
 - `preview` 首次运行会因 cartopy 在线下载 Natural Earth 海岸线而长时间无输出（已记入 CLAUDE.md 的 open issues）。
 
----
+**真实数据验证发现并修复的 bug（2026-12-01，重要）**
 
+用 5 天真实 ROMS 输出（`roms_avg_2021020xZ12.nc`，4.1 GB/天）跑 `roms-depth` 后发现产物**完全错误**：
+
+- 真实文件的 `s_rho` 是 **由深到浅递增**（−0.9889 → −0.0111），即索引 0 是最深层；
+  而 `interp_to_depth_levels` 假定 `data[0]` 是表层、`z` 由浅到深递减。
+- 后果：`result[0]`（标注"表层"）取到的是底层值；13 个插值层因为 `argmax` 恒为 0、
+  `k_above == k_below`，全部退化成同一个底层值；`result[-1]`（标注"底层"）反而是表层值。
+  实测某点：15 层里前 14 层都是 1.22 °C，第 15 层是 27.75 °C——正好上下颠倒。
+- 修复：`process_file` 读取后统一归一化为"表层在前"（`flip_vertical`，同时翻转
+  `s_rho`/`Cs_r`/`s_w`/`Cs_w` 与每个 3D 变量的垂直轴）。修复后同一文件重跑，检查脚本
+  11 项全 PASS，插值抽查最大误差 3.0e-06（float32 精度）。
+- 该 bug 来自重构前的 legacy 代码，属"数据正确性"而非结构问题，因此不在原计划内；
+  现已修复并加了回归测试 `tests/test_depth_interp.py` 与检查脚本
+  `scripts/check_roms_product.py`。
 
 ---
 
