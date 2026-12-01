@@ -131,6 +131,19 @@ scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 看数据
 
 未安装时先 `pip install -e ".[download]"`。
 
+### 下载前须知的变量分布
+
+同一个 BGC 再分析产品里，变量按时间分辨率分在不同数据集：
+
+| 数据集 | 分辨率 | 变量 |
+|---|---|---|
+| `cmems_mod_glo_bgc_my_0.25deg_P1D-m` | 日 | chl, no3, nppv, o2, po4, si |
+| `cmems_mod_glo_bgc_my_0.25deg_P1M-m` | 月 | chl, fe, no3, nppv, o2, **ph**, phyc, po4, si, spco2 |
+
+**`ph` 只有月平均产品提供**，日平均里没有。所以 `SCS_BGC_PH_*.nc` 必然是月分辨率，
+下载时要用 `--dataset-id cmems_mod_glo_bgc_my_0.25deg_P1M-m`。
+
+
 ---
 
 ## 3. 看结果
@@ -138,6 +151,9 @@ scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 看数据
 ```bash
 # 文件结构（维度、变量、坐标）
 scs-pipeline inspect data/processed/roms/roms_avg_20210201Z12.nc
+
+# CMEMS 原始文件：更详细的表头 + 表层统计（只读表头，很快）
+python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
 
 # 交互式三合一预览（需要 cartopy 海岸线，首次运行会联网下载！）
 scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc --var no3 --plot
