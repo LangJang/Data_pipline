@@ -77,8 +77,18 @@ python tests/run.py      # fallback runner when pytest is unavailable
 
 ## Open issues (data-internal — tracked, deliberately not fixed yet)
 
-1. `cmems/regrid.py` `step2_repair_time`: the docstring says it also sets `time.units` to `days since {start}`, but the code only writes the `0..N-1` index. Verify against a real product before relying on the time axis.
-2. `cmems/bottom.py` appends time steps using a hard-coded reference date (`2023-01-01`), so a different time range shifts the time axis.
-3. Two different write strategies coexist (ROMS uses atomic tmp+rename; CMEMS appends in place). Unifying them is planned.
+1. `cmems/regrid.py` `step2_repair_time` — **measured 2026-12-01**: the time axis
+   decodes correctly. xarray sets `units = "days since <first timestep>"` on the
+   first write, so replacing the values with `0..N-1` is consistent. This holds
+   only for a daily, continuous, gap-free axis.
+2. `cmems/bottom.py` appends time steps from a hard-coded reference date
+   (`2023-01-01`). The first write's units come from xarray (first timestep), so
+   the appended values only line up when the data really starts on 2023-01-01.
+   This is the one place where a different time range corrupts the axis.
+3. Two different write strategies coexist (ROMS uses atomic tmp+rename; CMEMS
+   appends in place). Unifying them is planned.
+4. `preview` needs network on first use: cartopy downloads Natural Earth
+   coastline/land shapefiles and looks hung on a slow link. Pre-seed
+   `cartopy.config["data_dir"]` on offline machines.
 
 Migration history and the remaining plan are in `docs/PLAN-refactor.md`; the pre-refactor tree is the git tag `pre-refactor`.

@@ -25,6 +25,12 @@
 4. **产物文件名保持不变**（`SCS_cmems_no3_po4_si.nc` 等），只改目录到 `data/processed/`，避免破坏下游 notebook；重命名留到 P5。
 5. **`legacy/` 整体删除**（含 96% 重复的 `depth_interp.py`），git 历史与 `pre-refactor` 标签保留。
 
+**实测更新（2026-12-01，合成数据跑通全链）**
+
+- 用 12 层 × 17×17 的合成 CMEMS 文件跑完 `cmems-regrid` 三步：输出 14 层 × 82×81，压缩率 63%，耗时 1.0 s。
+- 时间轴**实测解码正确**（`units = days since 2023-01-01`，值 0/1/2 → 2023-01-01/02/03）：`units` 是 step1 里 xarray 首次写盘时自动设成"距首个时间步"，step2 只改数值，两者配合等价。§2.2 中"units 可能未设置"一条据此修正——真正的风险只剩 `bottom.py` 硬编码的 `2023-01-01`。
+- `preview` 首次运行会因 cartopy 在线下载 Natural Earth 海岸线而长时间无输出（已记入 CLAUDE.md 的 open issues）。
+
 ---
 
 
