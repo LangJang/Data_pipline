@@ -11,8 +11,28 @@ conda activate scs          # 环境已建好；没有则 conda create -n scs --
 scs-pipeline --help         # 确认命令列表
 ```
 
-如果 `scs-pipeline` 不在 PATH 里，用全路径：`D:\python\conda\envs\scs\Scripts\scs-pipeline.exe`，
-或 `python -m scs_pipeline <命令>`。
+### 为什么 `scs-pipeline` 会提示“找不到命令”
+
+`scs-pipeline` 不是 Python 自带的命令，而是 `pip install -e .` 在 **scs 环境**里生成的启动器
+（实际文件是 `D:\python\conda\envs\scs\Scripts\scs-pipeline.exe`）。**只有激活了这个环境，
+它才在 PATH 上**；在 base 环境或没激活任何环境时，系统自然找不到它。
+
+三种确保能跑的方式，任选其一：
+
+```powershell
+# A. 先激活（推荐，之后就能一直用短命令）
+conda activate scs
+scs-pipeline roms-depth --dry-run
+
+# B. 不激活，让 conda 代跑
+conda run -n scs scs-pipeline roms-depth --dry-run
+
+# C. 不激活，用解释器全路径（最保险，任何 shell、任何目录都能用）
+D:\python\conda\envs\scs\python.exe -m scs_pipeline roms-depth --dry-run
+```
+
+如果连 `conda activate` 都报错，先初始化一次：`conda init powershell`（cmd 用 `conda init cmd.exe`），
+然后重开终端。
 
 **数据放哪里**（路径相对项目根，和你在哪个目录执行无关）：
 
