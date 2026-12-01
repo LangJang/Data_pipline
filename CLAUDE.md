@@ -19,6 +19,12 @@ pip install -e .
 Core dependencies: `xarray`, `netCDF4`, `numpy`, `scipy`, `pyyaml`, `matplotlib`, `cartopy`, `tqdm`; `copernicusmarine` only for `download` / `probe` (`pip install -e ".[download]"`).
 
 > The environment path once documented here (`D:/PYTHON/envs/copernicus`) no longer exists; `environment.yml` replaces it.
+>
+> On **this** machine the `scs` env was created with
+> `conda create -n scs --clone base` + `pip install scipy pyyaml pytest` +
+> `pip install -e .` (2026-12-01), because `base` already carried the heavy
+> stack (xarray, netCDF4, matplotlib, cartopy). Interpreter:
+> `D:\python\conda\envs\scs\python.exe`.
 
 ## Commands
 
@@ -74,6 +80,17 @@ python tests/run.py      # fallback runner when pytest is unavailable
 ```
 
 `tests/test_constants.py` is the contract test for depth grids and for `configs/default.yaml` staying in sync with `constants.py`.
+
+## Performance (measured on this machine, 2026-12-01)
+
+- **ROMS**, one daily file (4.1 GB, 1668×2340×45, 5 variables) → 15 depth levels:
+  **6.6 min**, **1.35 GB** output, peak RSS ≈ 4.6 GB. Five files ≈ 33 min / 6.8 GB.
+- **CMEMS regrid** on a small synthetic file: ~1 s end to end.
+
+Gotcha: do not pipe a long-running job through PowerShell
+(`python -m scs_pipeline ... 2>&1 | Tee-Object -File x.log`). Python block-buffers
+stdout on a pipe and the pipeline stalled the child for 27 min with no output.
+Redirect instead (`... *> x.log`) or run `python -u`.
 
 ## Open issues (data-internal — tracked, deliberately not fixed yet)
 

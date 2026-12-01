@@ -1,6 +1,6 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:conda",
     "python-envs.defaultPackageManager": "ms-python.python:conda",
-    "python.defaultInterpreterPath": "D:\\PYTHON\\envs\\copernicus\\python.exe",
+    "python.defaultInterpreterPath": "D:\\python\\conda\\envs\\scs\\python.exe",
     "r.lsp.promptToInstall": false
 }
