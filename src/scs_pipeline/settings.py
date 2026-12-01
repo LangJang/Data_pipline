@@ -185,12 +185,28 @@ def validate(data: Mapping[str, Any], source: Path) -> None:
 # Loading
 # ---------------------------------------------------------------------------
 
+def _read_yaml(path: Path) -> dict:
+    with open(path, encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, Mapping):
+        raise ConfigError(f"{path}: top level must be a mapping")
+    return dict(data)
+
+
 def load_settings(
     config_path: str | os.PathLike | None = None,
     root: str | os.PathLike | None = None,
     use_local: bool = True,
 ) -> Settings:
-    """Load, merge and validate the configuration."""
+    """Load, merge and validate the configuration.
+
+    叠加顺序（后者覆盖前者）::
+
+        configs/default.yaml  →  --config 指定的文件  →  configs/local.yaml
+
+    ``--config`` 因此可以只写与默认值不同的部分，用来区分不同测试/算例，
+    而机器相关的路径仍然放在 ``local.yaml`` 里并且优先级最高。
+    """
     root_path = Path(root) if root is not None else project_root()
 
     if config_path is None:
@@ -205,19 +221,16 @@ def load_settings(
             f"and adjust the paths"
         )
 
-    with open(path, encoding="utf-8") as handle:
-        data = yaml.safe_load(handle) or {}
-    if not isinstance(data, Mapping):
-        raise ConfigError(f"{path}: top level must be a mapping")
+    default_path = root_path / DEFAULT_CONFIG
+    if default_path.is_file() and default_path.resolve() != path.resolve():
+        data = _deep_merge(_read_yaml(default_path), _read_yaml(path))
+    else:
+        data = _read_yaml(path)
 
     if use_local:
         local = root_path / LOCAL_CONFIG
         if local.is_file() and local.resolve() != path.resolve():
-            with open(local, encoding="utf-8") as handle:
-                override = yaml.safe_load(handle) or {}
-            if not isinstance(override, Mapping):
-                raise ConfigError(f"{local}: top level must be a mapping")
-            data = _deep_merge(data, override)
+            data = _deep_merge(data, _read_yaml(local))
 
     validate(data, path)
     return Settings(data, root_path, path)

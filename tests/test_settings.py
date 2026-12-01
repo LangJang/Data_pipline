@@ -92,6 +92,25 @@ def test_local_yaml_overrides_default():
     assert settings.path("roms.raw_dir") == tmp / "data/raw/roms"
 
 
+def test_case_config_overlays_default():
+    """--config 只写差异，其余从 configs/default.yaml 继承。"""
+    tmp = _tmpdir()
+    _write(tmp, "configs/default.yaml", VALID)
+    _write(tmp, "cases/a.yaml", "cmems:\n  raw_dir: data/other\n")
+    settings = load_settings(config_path="cases/a.yaml", root=tmp, use_local=False)
+    assert settings.path("cmems.raw_dir") == tmp / "data/other"      # 覆盖
+    assert settings.path("roms.raw_dir") == tmp / "data/raw/roms"    # 继承
+
+
+def test_local_yaml_wins_over_case_config():
+    tmp = _tmpdir()
+    _write(tmp, "configs/default.yaml", VALID)
+    _write(tmp, "cases/a.yaml", "roms:\n  out_dir: E:/case\n")
+    _write(tmp, "configs/local.yaml", "roms:\n  out_dir: F:/local\n")
+    settings = load_settings(config_path="cases/a.yaml", root=tmp)
+    assert settings.path("roms.out_dir") == Path("F:/local")
+
+
 def test_missing_config_file_raises():
     tmp = _tmpdir()
     with expect_error():

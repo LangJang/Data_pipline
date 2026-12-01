@@ -128,13 +128,17 @@ def main(argv=None) -> int:
     if depth_max is not None:
         kwargs["maximum_depth"] = depth_max
 
-    # 登录
+    # 登录：只有显式给了环境变量才调用 login()，否则沿用 copernicusmarine
+    # 自己的凭据文件（~/.copernicusmarine），避免在非交互环境下弹输入框。
     user = os.environ.get("CM_USERNAME")
     pwd = os.environ.get("CM_PASSWORD")
     if user and pwd:
         cm.login(username=user, password=pwd)
-    else:
-        cm.login()
+    elif not (Path.home() / ".copernicusmarine").is_dir():
+        print("[ERROR] 未找到凭据：请先执行一次")
+        print(r"        D:\python\conda\envs\scs\Scripts\copernicusmarine.exe login")
+        print("        或设置环境变量 CM_USERNAME / CM_PASSWORD。")
+        return 1
 
     print("\n开始下载...")
     cm.subset(**kwargs)

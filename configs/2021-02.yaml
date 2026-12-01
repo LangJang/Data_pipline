@@ -1,0 +1,21 @@
+# 2021-02 CMEMS 营养盐测试算例
+#
+# 只写与 configs/default.yaml 不同的部分；叠加顺序是
+#   default.yaml  →  本文件 (--config)  →  configs/local.yaml
+#
+#   scs-pipeline --config configs/2021-02.yaml download
+#   scs-pipeline --config configs/2021-02.yaml cmems-regrid \
+#       -o data/processed/SCS_cmems_no3_po4_si_2021-02.nc
+
+cmems:
+  time_range: ["2021-02-01", "2021-02-28"]
+
+  # 供 cmems-bottom 使用（与默认的 2023 文件并存，缺失的只会告警）
+  datasets:
+    SCS_BGC_no3_po4_si_2021-02.nc: [no3, po4, si]
+
+  download:
+    variables: [no3, po4, si]
+    time_start: "2021-02-01"
+    time_end: "2021-02-28"
+    output_filename: SCS_BGC_no3_po4_si_2021-02.nc
