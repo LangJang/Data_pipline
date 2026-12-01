@@ -4,189 +4,143 @@ South China Sea (SCS) oceanographic data pipeline — downloads Copernicus Marin
 
 **南海海洋数据处理管线** — 下载 Copernicus Marine (CMEMS) 生物地球化学/物理再分析数据，处理 ROMS 模型输出，将二者统一到标准深度层以便直接对比分析。
 
-[![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
-[![Conda](https://img.shields.io/badge/Conda-D:/PYTHON/envs/copernicus-green.svg)]()
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Conda](https://img.shields.io/badge/Conda-scs-green.svg)](environment.yml)
 
 ---
 
-## Directory Structure | 目录结构
+## 目录结构 | Directory Structure
 
 ```
-Downloading_CEMES/
-├── README.md                          # This file | 本文件
-├── TECHNICAL.md                       # Technical documentation | 技术文档
-├── CLAUDE.md                          # AI assistant instructions
-├── requirements.txt                   # Python dependencies
-├── config.py                          # Centralized file paths | 集中路径配置
+Data_pipline/
+├── pyproject.toml                  # 包元数据、依赖、console entry point
+├── environment.yml                 # 可复现的 conda 环境（推荐）
+├── requirements.txt                # pip 依赖（不含 copernicusmarine）
+├── README.md
 │
-├── simple_download.py                 # CMEMS data downloader
-├── process_cmems.py                   # CMEMS unified processor (3-step pipeline)
-├── extract_cmems_bottom.py            # CMEMS bottom-layer extractor
-├── case_01_process_roms.py            # ROMS sigma→depth interpolator
-├── view.py                            # NetCDF viewer with plotting
+├── configs/
+│   ├── default.yaml                # ★ 唯一配置真相源（路径/深度/压缩/数据集）
+│   └── local.example.yaml          # 机器相关路径示例 → 复制为 local.yaml（git-ignored）
 │
-├── check_input.py                     # Compare ROMS vs CMEMS input structure
-├── find.py                            # Explore CMEMS dataset variables
-├── look.py                            # Quick dataset structure print
+├── src/scs_pipeline/               # 唯一的 Python 包
+│   ├── cli.py                      # 命令分发：scs-pipeline <command>
+│   ├── settings.py                 # YAML 加载 / 路径解析 / 校验
+│   ├── constants.py                # 深度层、哨兵值、压缩参数的唯一定义
+│   ├── util.py                     # 控制台格式化小工具
+│   ├── tools.py                    # inspect / probe 子命令
+│   ├── cmems/
+│   │   ├── download.py             # CMEMS 子集下载
+│   │   ├── regrid.py               # 插值 → 时间修复 → 压缩
+│   │   └── bottom.py               # 底层提取（逐格点最深有效层）
+│   ├── roms/
+│   │   └── depth.py                # sigma 坐标 → 固定深度层
+│   └── viz/
+│       └── preview.py              # 文件信息 + 三合一预览图
 │
-├── legacy/                            # Superseded scripts | 旧版脚本
-│   ├── 02_process_cmems.py            #   → replaced by process_cmems.py
-│   ├── compress_cmems.py              #   → replaced by process_cmems.py step 3
-│   ├── debug.py                       #   → replaced by process_cmems.py step 2
-│   ├── debug2.py                      #   → quick utility
-│   └── depth_interp.py                #   → older ROMS processor
+├── tests/                          # pytest 兼容；无 pytest 时 python tests/run.py
+│   ├── test_constants.py           # 深度层契约（14 / 15 / 哨兵值）
+│   ├── test_settings.py            # 路径解析、配置合并、校验报错
+│   └── test_cli_smoke.py           # 每个子命令的 --help 与分发
 │
-├── docs/                              # Detailed technical documents | 详细文档
-│   ├── CMEMS_processing.md
-│   ├── CMEMS_bottom_extraction.md
-│   └── ROMS_processing.md
+├── data/                           # git-ignored（首次运行自动创建）
+│   ├── raw/{cmems,roms}/           # 原始输入
+│   ├── interim/                    # 中间产物
+│   └── processed/                  # 最终产品
 │
-└── output/                            # Generated NetCDF files (git-ignored)
+└── docs/
+    ├── architecture.md             # 架构与技术参考（原 TECHNICAL.md）
+    ├── CMEMS_processing.md
+    ├── CMEMS_bottom_extraction.md
+    ├── ROMS_processing.md
+    └── PLAN-refactor.md            # 本次重构的现状梳理与计划
 ```
 
-## Quick Start | 快速开始
+> `legacy/` 中的旧脚本已在 `pre-refactor` 标签留存于 git 历史中，工作区不再保留。
 
-### 1. Environment Setup | 环境配置
+## 快速开始 | Quick Start
+
+### 1. 环境 | Environment
 
 ```bash
-# Activate conda environment
-conda activate D:/PYTHON/envs/copernicus
-
-# Install dependencies
-pip install -r requirements.txt
+conda env create -f environment.yml
+conda activate scs
+pip install -e .                 # 安装 scs-pipeline 命令
 ```
 
-Core dependencies: `copernicusmarine`, `xarray`, `netCDF4`, `numpy`, `scipy`, `matplotlib`, `cartopy`, `tqdm`
+或使用已有环境：`pip install -e .`（核心依赖见 `pyproject.toml`）。
 
-### 2. Download CMEMS Data | 下载 CMEMS 数据
+### 2. 配置 | Configure
 
-Edit parameters directly in `simple_download.py`, then run:
+默认配置在 `configs/default.yaml`（路径相对于项目根，与当前工作目录无关）。
+机器相关路径（如外部盘）写到 `configs/local.yaml`：
 
 ```bash
-python simple_download.py              # Download
-python simple_download.py --dry        # Dry-run (preview only)
+copy configs\local.example.yaml configs\local.yaml
 ```
 
-Requires CMEMS credentials via `CM_USERNAME`/`CM_PASSWORD` env vars or `copernicusmarine login`.
-
-### 3. Process CMEMS Data | 处理 CMEMS 数据
+### 3. 运行 | Run
 
 ```bash
-# Default paths from config.py
-python process_cmems.py
+scs-pipeline --help                        # 命令列表
+scs-pipeline <command> --help              # 每个命令的参数
 
-# Custom input/output
-python process_cmems.py -i SCS_BGC_2023.nc -o ./output/SCS_final.nc
+# 下载 CMEMS 子集
+scs-pipeline download
+scs-pipeline download --dry                # 只看参数
 
-# Specific time range
-python process_cmems.py --time 2023-01-01 2023-12-31
+# CMEMS: 0.05° × 14 层 → 时间修复 → 压缩
+scs-pipeline cmems-regrid
+scs-pipeline cmems-regrid --time 2023-01-01 2023-12-31
+scs-pipeline cmems-regrid --dry-run
 
-# Dry-run
-python process_cmems.py --dry-run
+# CMEMS 底层（2D + time，无 depth 维）
+scs-pipeline cmems-bottom
+
+# ROMS: sigma → 固定深度层（15 层）
+scs-pipeline roms-depth
+scs-pipeline roms-depth -i data/raw/roms -o data/processed/roms --start-date 20230101
+
+# 查看 / 出图
+scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc --plot
+
+# 检查文件结构 / 探查数据集
+scs-pipeline inspect
+scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m
 ```
 
-Three steps run automatically: spatial-time interpolation → time-coordinate repair → precision compression.
+也可以用模块方式调用：`python -m scs_pipeline cmems-regrid --dry-run`。
+全局 `--config` 必须写在命令之前：`scs-pipeline --config configs/local.yaml cmems-bottom`。
 
-### 4. Extract CMEMS Bottom Layer | 提取海底数据
-
-```bash
-python extract_cmems_bottom.py
-python extract_cmems_bottom.py -o ./output/SCS_bottom.nc
-python extract_cmems_bottom.py --time 2023-01-01 2023-12-31
-```
-
-### 5. Process ROMS Model Output | 处理 ROMS 输出
-
-```bash
-# Batch process all files in a directory
-python case_01_process_roms.py -i E:\ROMS\daily\2023 -o D:\ROMS\daily\Depth_process
-
-# Dry-run
-python case_01_process_roms.py -i E:\ROMS\daily\2023 -o D:\ROMS\daily\Depth_process --dry-run
-
-# Date range filter
-python case_01_process_roms.py -i E:\ROMS\daily\2023 -o D:\ROMS\daily\Depth_process --start-date 20230101 --end-date 20230131
-```
-
-Converts ROMS sigma-coordinate output to 16 fixed-depth levels using the Vtransform=2 formula.
-
-### 6. View Data | 查看数据
-
-```bash
-# Print file info
-python view.py SCS_BGC_DO_CHL_2025.nc
-
-# Info + 3-panel preview plot
-python view.py SCS_BGC_DO_CHL_2025.nc --plot
-
-# Specify variable, time, and depth
-python view.py SCS_BGC_DO_CHL_2025.nc --var chl --time 0 --depth 0 --plot
-
-# Batch view multiple files
-python view.py output/*.nc --plot
-```
-
-## Data Pipeline Overview | 数据流程
+## 数据流程 | Data Pipeline
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                    CMEMS Data Source                     │
-│  Copernicus Marine Global Ocean Reanalysis               │
-│  0.25° irregular grid, 50-75 depth levels                │
-└──────────────────────┬──────────────────────────────────┘
-                       │
-                       ▼
-              simple_download.py
-                       │
-                       ▼
-              process_cmems.py
-         ┌──────┼──────┼──────┐
-         ▼      ▼      ▼      ▼
-    Step 1  Step 2  Step 3   (legacy scripts in legacy/)
-    Interp  Repair  Comprs
-         │               │
-         ▼               ▼
-   0.05° × 14 depths    float32 + zlib
-         │
-         ├──────────────────────────┐
-         ▼                          ▼
-  extract_cmems_bottom.py    Standard 14-level
-  (per-pixel deepest valid)  NetCDF product
-         │                          │
-         └──────────┬───────────────┘
-                    ▼
-┌─────────────────────────────────────────────────────────┐
-│              ROMS Model Output                           │
-│  Sigma-coordinate, Arakawa-C grid, 45 s-levels           │
-└──────────────────────┬──────────────────────────────────┘
-                       │
-                       ▼
-           case_01_process_roms.py
-            (Vtransform=2 formula)
-                       │
-                       ▼
-                16 fixed-depth levels
-                (surface + 14 std + bottom)
-                       │
-                       ▼
-┌─────────────────────────────────────────────────────────┐
-│                  Unified Comparison                      │
-│  14 standard depths: 0,20,40,60,80,100,120,140,160,     │
-│                      200,250,300,350,400 m               │
-└─────────────────────────────────────────────────────────┘
+CMEMS 原始 (0.25°, 50+ 层)
+  └─ download ──► data/raw/cmems/*.nc
+       ├─ cmems-regrid ──► data/processed/SCS_cmems_*.nc   (0.05° × 14 层)
+       └─ cmems-bottom ──► data/processed/SCS_bottom_cmems.nc (2D + time)
+
+ROMS 原始 (sigma, Arakawa-C)
+  └─ roms-depth ──► data/processed/roms/*.nc               (15 层)
+
+        ┌─────────────────┴─────────────────┐
+        │  14 层标准深度是唯一的"共同语言"   │
+        └─────────────────┬─────────────────┘
+                          ▼
+                    对比分析（尚未实现）
 ```
 
-## Standard Depth Levels | 标准深度层
+## 标准深度层 | Standard Depth Levels
 
-All processing targets the same 14-level grid (meters), shared between ROMS and CMEMS:
+CMEMS 与 ROMS 共用的 14 层网格（米）：
 
 ```
 0, 20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400
 ```
 
-ROMS output additionally includes surface (top sigma layer, depth=0) and bottom (deepest sigma layer, flagged as -99999) levels.
+- **CMEMS 产品**：恰好这 14 层。
+- **ROMS 产品**：同样 14 层（0 m 取顶部 sigma 层）**再加 1 个底层**（最深 sigma 层，深度坐标标记为 `-99999`），共 **15 层**。索引 0–13 与 CMEMS 一一对应，索引 14 为 ROMS 独有。
 
-## Coordinate Conventions | 坐标约定
+## 坐标约定 | Coordinate Conventions
 
 | Aspect | CMEMS | ROMS |
 |--------|-------|------|
@@ -195,13 +149,21 @@ ROMS output additionally includes surface (top sigma layer, depth=0) and bottom 
 | Depth range | 0–400 m (14 standard levels) | Variable (bathymetry-dependent) |
 | Resolution | 0.05° after processing | ~2 km (1668×2340) |
 
-## Documentation | 文档
+## 测试 | Tests
 
-- **[TECHNICAL.md](TECHNICAL.md)** — Comprehensive technical reference (architecture, algorithms, script reference)
-- **[docs/CMEMS_processing.md](docs/CMEMS_processing.md)** — CMEMS processing pipeline details
-- **[docs/CMEMS_bottom_extraction.md](docs/CMEMS_bottom_extraction.md)** — Bottom layer extraction algorithm
-- **[docs/ROMS_processing.md](docs/ROMS_processing.md)** — ROMS sigma-to-Z depth interpolation
-- **[CLAUDE.md](CLAUDE.md)** — AI coding assistant context (Claude Code)
+```bash
+pytest                    # 推荐
+python tests/run.py       # 没装 pytest 时的后备运行器
+```
+
+## 文档 | Documentation
+
+- **[docs/PLAN-refactor.md](docs/PLAN-refactor.md)** — 现状梳理、问题清单与重构计划
+- **[docs/architecture.md](docs/architecture.md)** — 架构与技术参考
+- **[docs/CMEMS_processing.md](docs/CMEMS_processing.md)** — CMEMS 处理细节
+- **[docs/CMEMS_bottom_extraction.md](docs/CMEMS_bottom_extraction.md)** — 底层提取算法
+- **[docs/ROMS_processing.md](docs/ROMS_processing.md)** — ROMS sigma → z 插值
+- **[CLAUDE.md](CLAUDE.md)** — AI 助手上下文
 
 ## License
 

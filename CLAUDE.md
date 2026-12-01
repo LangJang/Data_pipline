@@ -4,79 +4,81 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-South China Sea (SCS) oceanographic data pipeline — downloads Copernicus Marine (CMEMS) biogeochemical/physical reanalysis data and processes ROMS model output, unifying both to common depth levels for comparison. Inputs are large NetCDF files (GB-scale), outputs are depth-interpolated NetCDF files in `./output/`.
+South China Sea (SCS) oceanographic data pipeline — downloads Copernicus Marine (CMEMS) biogeochemical/physical reanalysis data and processes ROMS model output, unifying both to common depth levels for comparison. Inputs are large NetCDF files (GB-scale). Outputs go to `data/processed/`.
+
+The project is a Python package with one CLI; there are no loose scripts in the repository root.
 
 ## Python environment
 
-```
-D:/PYTHON/envs/copernicus
-```
-
-All scripts expect this conda environment. Core dependencies: `copernicusmarine`, `xarray`, `netCDF4`, `numpy`, `scipy`, `matplotlib`, `cartopy`, `pyyaml`, `tqdm`.
-
-## Data processing pipeline
-
-### Data source 1: CMEMS (Copernicus Marine)
-
-```
-simple_download.py                     # Download from CMEMS API
-  → process_cmems.py                   # Regrid to 0.05° + interpolate to standard depths → compress
+```bash
+conda env create -f environment.yml
+conda activate scs
+pip install -e .
 ```
 
-**Downloader** (`simple_download.py`): Edit parameters directly in the script (dataset ID, variables, time range, spatial bounds, depth range, output filename). Auth via env vars `CM_USERNAME`/`CM_PASSWORD` or cached `copernicusmarine login`.
+Core dependencies: `xarray`, `netCDF4`, `numpy`, `scipy`, `pyyaml`, `matplotlib`, `cartopy`, `tqdm`; `copernicusmarine` only for `download` / `probe` (`pip install -e ".[download]"`).
 
-```
-python simple_download.py              # Download
-python simple_download.py --dry        # Dry-run (preview only)
-```
+> The environment path once documented here (`D:/PYTHON/envs/copernicus`) no longer exists; `environment.yml` replaces it.
 
-**CMEMS processor** (`02_process_cmems.py`): Reads a raw CMEMS NetCDF, selects a time slice, then:
-- Sorts depth ascending, clips to 0-400m
-- Regrids to uniform 0.05° lat/lon resolution (linear interpolation)
-- Interpolates to 14 standard depth levels: 0, 20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400m
-- Writes one time step at a time, appending to output (memory-efficient for large datasets)
-- Input/output paths are in `config.py` (`cmems_file` → `pre_cmes_file`)
+## Commands
 
-**Compressor** (`compress_cmems.py`): Reads `./output/cmems_uniform.nc`, converts data variables to float32 (except time/depth/lat/lon), applies zlib level-5 compression with shuffle filter. Output path also in `config.py`.
-
-### Data source 2: ROMS model output
-
-ROMS sigma-coordinate → fixed-depth interpolation using the Vtransform=2 formula:
-```
-z(σ) = ζ + (ζ + h) * (hc·σ + h·Cs(σ)) / (hc + h)
+```bash
+scs-pipeline --help                 # list commands
+scs-pipeline <command> --help       # command-specific options
+python -m scs_pipeline <command>    # equivalent module form
 ```
 
-**case_01_process_roms.py**:
+| Command | Module | Purpose |
+|---------|--------|---------|
+| `download` | `src/scs_pipeline/cmems/download.py` | CMEMS subset download |
+| `cmems-regrid` | `src/scs_pipeline/cmems/regrid.py` | interp to 0.05° × 14 depths → repair time → compress |
+| `cmems-bottom` | `src/scs_pipeline/cmems/bottom.py` | per-pixel deepest valid layer → 2D+time product |
+| `roms-depth` | `src/scs_pipeline/roms/depth.py` | ROMS sigma → fixed depth levels |
+| `preview` | `src/scs_pipeline/viz/preview.py` | file info + 3-panel preview plot |
+| `inspect` / `probe` | `src/scs_pipeline/tools.py` | file structure dump / CMEMS dataset exploration |
+
+All commands accept `--dry-run` (or `--dry` for `download`) except `preview`.
+The global `--config PATH` must precede the command name.
+
+## Configuration
+
+- `configs/default.yaml` is the single source of truth for paths and knobs.
+- `configs/local.yaml` (git-ignored) deep-merges on top; start from `configs/local.example.yaml`.
+- Every relative path resolves against the **project root** (the directory holding `pyproject.toml`), never against the current working directory. `settings.project_root()` honours the `SCS_PIPELINE_ROOT` env var.
+- `settings.load_settings()` validates the merged config (monotonic depths, positive resolution, complevel 1–9) and raises `ConfigError` with an actionable message.
+- Modules read defaults via `settings.get_settings()` inside `main()`, so importing a module never reads files.
+
+## Data layout
+
 ```
-python case_01_process_roms.py -i E:\ROMS\daily\2023 -o D:\ROMS\daily\Depth_process
-python case_01_process_roms.py -i E:\ROMS\daily\2023 -o D:\ROMS\daily\Depth_process --dry-run
-python case_01_process_roms.py -i E:\ROMS\daily\2023 -o D:\ROMS\daily\Depth_process --start-date 20230101 --end-date 20230131
+data/raw/cmems/      raw CMEMS downloads
+data/raw/roms/       ROMS daily files (roms_avg_*Z12.nc)
+data/interim/        intermediate products
+data/processed/      final products
 ```
-Vectorized numpy approach with CLI batch mode. Processes `roms_avg_*Z12.nc` files. Handles temp/salt (RHO grid), u/v velocity (U/V grids), and w (W vertical grid) — each on their own Arakawa-C staggered grid. Output depth dimension has 16 levels: surface (top sigma layer), 14 interpolated fixed depths (20-400m), and bottom (deepest sigma layer, flagged as -99999). Atomic writes via temp file + rename.
 
-### Viewing data
+Product filenames are unchanged from the pre-refactor pipeline (e.g. `SCS_cmems_no3_po4_si.nc`, `SCS_bottom_cmems.nc`, `roms_avg_*Z12.nc`) so existing notebooks keep working.
 
+## Conventions (see `src/scs_pipeline/constants.py`)
+
+- **14 standard depths** `[0, 20, …, 400]` m are shared by CMEMS and ROMS. Defined once as `constants.STANDARD_DEPTHS`; `configs/default.yaml` must match it (enforced by `tests/test_constants.py`).
+- **ROMS output has 15 levels**, not 16: 0 m surface + 13 interpolated depths + 1 bottom layer (`depth = -99999`). Indices 0–13 align with CMEMS; index 14 is ROMS-only.
+- **Missing values**: CMEMS products use `NaN`; ROMS arrays use `float32(1e37)` and the `-99999` depth flag.
+- **ROMS geometry**: sigma (terrain-following) on Arakawa-C; RHO/U/V/W grids each interpolate on their own horizontal grid. Depth comes from `zeta`, `h`, `s`, `Cs`, `hc` via Vtransform=2: `z = ζ + (ζ + h) * (hc·σ + h·Cs(σ)) / (hc + h)`.
+
+## Tests
+
+```bash
+pytest                   # supported entry point (config in pyproject.toml)
+python tests/run.py      # fallback runner when pytest is unavailable
 ```
-python view.py SCS_BGC_DO_CHL_2025.nc              # Print file info (dims, coords, variables)
-python view.py SCS_BGC_DO_CHL_2025.nc --plot       # Info + 3-panel preview plot
-python view.py SCS_BGC_DO_CHL_2025.nc --var chl --time 0 --depth 0 --plot
-```
-The 3-panel preview shows: (a) map at selected time+depth, (b) time series at central point, (c) vertical profile at central point. Saved as `{filename}_{var}_preview.png`. Path defaults can be changed in `view.py`'s `DEFAULT_*` module-level variables (imports paths from `config.py`).
 
-## Coordinate conventions
+`tests/test_constants.py` is the contract test for depth grids and for `configs/default.yaml` staying in sync with `constants.py`.
 
-- **ROMS**: Sigma (terrain-following) vertical coordinate on Arakawa-C grid. Horizontal coords are `eta_rho × xi_rho` (RHO), `eta_u × xi_u` (U), `eta_v × xi_v` (V). Depth computed per-pixel from bathymetry `h` and free surface `zeta`.
-- **CMEMS**: Regular lat/lon grid with standard depth levels. After processing: 0.05° resolution, 14 standard depths (0-400m).
-- Common reference depth levels: 0, 20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400 m.
+## Open issues (data-internal — tracked, deliberately not fixed yet)
 
-## Utility scripts
+1. `cmems/regrid.py` `step2_repair_time`: the docstring says it also sets `time.units` to `days since {start}`, but the code only writes the `0..N-1` index. Verify against a real product before relying on the time axis.
+2. `cmems/bottom.py` appends time steps using a hard-coded reference date (`2023-01-01`), so a different time range shifts the time axis.
+3. Two different write strategies coexist (ROMS uses atomic tmp+rename; CMEMS appends in place). Unifying them is planned.
 
-- `check_input.py` — prints structure of ROMS and CMEMS input files side by side
-- `find.py` — opens a CMEMS dataset via `copernicusmarine.open_dataset()` to explore available variables
-- `look.py` — quick xarray dataset structure dump
-- `config.py` — centralized absolute paths for all input/output files (not a general config; just 5 path constants)
-- `legacy/` — superseded scripts: `02_process_cmems.py`, `compress_cmems.py`, `debug.py`, `debug2.py`, `depth_interp.py`
-
-## Common depth levels
-
-All processing targets the same 14-level depth grid: `[0, 20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400]` meters. This is the interoperability standard between ROMS and CMEMS data in this project.
+Migration history and the remaining plan are in `docs/PLAN-refactor.md`; the pre-refactor tree is the git tag `pre-refactor`.

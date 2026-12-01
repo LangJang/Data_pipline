@@ -7,6 +7,29 @@
 
 ---
 
+## 执行状态（2026-12-01 更新）
+
+| 阶段 | 状态 | 说明 |
+|---|---|---|
+| P0 基线 | ✅ 完成 | `pre-refactor` 标签；4 个脚本的 `--help`/`--dry-run` 输出已存档为基线 |
+| P1 止血 | ✅ 完成 | **核实后纠正**：ROMS 实际是 **15 层**，README/TECHNICAL/CLAUDE/docstring 多算了一层（详见 §1.5 #1）；`environment.yml` 新增；`requirements.txt` 补 `scipy`/`numpy`/`pyyaml` |
+| P2 结构迁移 | ✅ 完成 | 5 个脚本 `git mv` 进 `src/scs_pipeline/`；新增 `settings.py`/`constants.py`/`util.py`/`cli.py`/`tools.py`；`configs/default.yaml` + `local.example.yaml`；`data/{raw,interim,processed}`；`tests/`（18 项，全绿） |
+| P3 去重与语义统一 | ⬜ 未开始 | 逐时间步追加写的合并、重跑语义、日志、manifest |
+| P4 工程化收尾 | ⬜ 未开始 | pytest 插件、pre-commit、CI、LICENSE |
+
+**与本文原计划的差异（已执行时调整）**
+
+1. **argparse 没有上移到 `cli.py`**，而是每个模块保留自己的 parser（`build_parser()`），`cli.py` 只做分发。理由：改动面最小、单命令 `--help` 语义最清晰；将来要统一时再抽公共层。
+2. **多了一个 `util.py`**（`elapsed`/`human_size`/`format_seconds`），原计划放在 `ncio.py`；`ncio.py` 留到 P3 与"追加写合并"一起做，避免空壳模块。
+3. **`log.py` 未创建**：`print` → `log` 属于 P3 的语义统一，P2 不引入半成品。
+4. **产物文件名保持不变**（`SCS_cmems_no3_po4_si.nc` 等），只改目录到 `data/processed/`，避免破坏下游 notebook；重命名留到 P5。
+5. **`legacy/` 整体删除**（含 96% 重复的 `depth_interp.py`），git 历史与 `pre-refactor` 标签保留。
+
+---
+
+
+---
+
 ## 0. 一句话结论
 
 代码本身能跑（逻辑是自洽的），但这个仓库现在**不是"可复现的项目"，而是"一堆能跑的脚本 + 一份看起来像项目的文档"**：
@@ -15,7 +38,7 @@
 |---|---|---|
 | 目录 | 根目录平铺 9 个活跃脚本 + 5 个 legacy | 4 类职责混在一层，无包、无入口 |
 | 路径 | 6 处配置来源、3 种路径基准 | 换台机器/换目录就跑不起来 |
-| 文档 | 6 份 Markdown 描述同一条管线 | 已有 3 处事实性错误（15 vs 16 层等） |
+| 文档 | 6 份 Markdown 描述同一条管线 | 已有 3 处事实性错误（ROMS 层数、脚本名、环境路径） |
 | 环境 | 文档写的 `D:/PYTHON/envs/copernicus` 在本机**不存在** | 连"照着 README 跑一遍"都做不到 |
 | 质量保障 | 0 测试、0 日志、无产物清单 | 无法证明重构前后行为一致 |
 
@@ -58,7 +81,7 @@ CMEMS 原始 (0.25°, 50+ 层)
        └─ extract_cmems_bottom.py ──► SCS_bottom_cmems.nc  (2D+time, 无 depth 维)
 
 ROMS 原始 (sigma, Arakawa-C)
-  └─ case_01_process_roms.py ──► roms_avg_*Z12.nc (16 层)
+  └─ case_01_process_roms.py ──► roms_avg_*Z12.nc (15 层: 14 固定 + 1 底层)
 
         ┌─────────────────┴─────────────────┐
         │  14 层标准深度是唯一的"共同语言"   │
@@ -98,7 +121,7 @@ simple_download.py      ── 参数写在模块顶层 (:21-38)，不读 config
 
 | # | 文档说 | 代码是 | 证据 |
 |---|---|---|---|
-| 1 | ROMS 输出 **15 层**（索引 0–14） | **16 层**（0 + 14 插值 + 底层） | `docs/ROMS_processing.md:64-84` vs `case_01_process_roms.py:44-48` |
+| 1 | ROMS 输出 **16 层**（表层 + 14 插值 + 底层） | **15 层**（0 m 表层 + 13 个插值层 + 底层）。`N_INTERP_DEPTHS = len([20…400]) = 13`，`N_TOTAL = 15` | `README.md:111,168`、`TECHNICAL.md:88,316,371`、`CLAUDE.md`、`case_01_process_roms.py:7,41,44`（正解见 `docs/ROMS_processing.md:64`） |
 | 2 | CMEMS 处理器名为 `02_process_cmems.py` | 实际是 `process_cmems.py` | `CLAUDE.md`（Data source 1 节）vs 根目录 |
 | 3 | "`python process_cmems.py` 使用 config.py 默认路径" | 默认走 argparse 的 CWD 相对路径，要加 `--config-input` 才用 config | `process_cmems.py:15` vs `:42-43`、`:513-516` |
 | 4 | `view.py` 从 `config.py` 取默认路径 | 硬编码 `DEFAULT_FILE`，`config` 导入后未使用 | `view.py:26,32` |
@@ -123,7 +146,7 @@ simple_download.py      ── 参数写在模块顶层 (:21-38)，不读 config
 1. **文件名即接口**：`extract_cmems_bottom.py:43-47` 的 `FILE_CONFIG` 硬编码了三个输入文件名，而 `simple_download.py:38` 的输出名是另一个（`SCS_BGC_2020-2022.nc`）。下载参数与处理参数**没有任何共同来源**。
 2. **时间轴口径**：`process_cmems` 写的是"索引+units"，`extract_cmems_bottom` 写的是"距 2023-01-01 的天数"，`case_01` 是逐文件独立文件。三个产物时间轴口径不同，合流时必须人工对齐。
 3. **底层哨兵值**：ROMS 用 `-99999`（`case_01:47`），CMEMS 用 `NaN`（`extract:514`）。同一物理概念两种缺失表示。
-4. **ROMS 输出 16 层、CMEMS 输出 14 层**，对比时 ROMS 的第 0、15 层没有对应物——这个规则只写在文档里，代码里没有断言。
+4. **ROMS 输出 15 层、CMEMS 输出 14 层**：索引 0–13 一一对应，ROMS 的索引 14（底层）没有对应物——这个规则只写在文档里，代码里没有断言。
 
 ---
 
@@ -185,7 +208,7 @@ Data_pipline/
 │   ├── conventions.md              # ★ 深度层/坐标系/缺失值/时间轴/命名约定
 │   ├── cmems.md                    # ← docs/CMEMS_processing.md
 │   ├── cmems_bottom.md             # ← docs/CMEMS_bottom_extraction.md
-│   ├── roms.md                     # ← docs/ROMS_processing.md（修正 15→16 层）
+│   ├── roms.md                     # ← docs/ROMS_processing.md（层数已正确，补索引/口径）
 │   └── decisions/                  # 重构记录（本文件归档到这里）
 │
 ├── src/scs_pipeline/
@@ -206,7 +229,7 @@ Data_pipline/
 │       └── preview.py              # ← view.py
 │
 ├── tests/
-│   ├── test_constants.py           # 14 层、16 层、哨兵值的契约测试
+│   ├── test_constants.py           # 14 层 / ROMS 15 层 / 哨兵值的契约测试
 │   ├── test_settings.py            # 路径解析（相对项目根）、缺文件报错
 │   └── test_cli_smoke.py           # 每个子命令 --help / --dry-run
 │
@@ -242,7 +265,7 @@ Data_pipline/
 | `legacy/{02_process_cmems,compress_cmems,debug,debug2}.py` | `legacy/` 保留 + README 说明 | 冻结 |
 | `TECHNICAL.md` | `docs/architecture.md` | 拆分 + 修正 |
 | `docs/CMEMS_processing.md` | `docs/cmems.md` | 删掉与 `conventions.md` 重复的层表 |
-| `docs/ROMS_processing.md` | `docs/roms.md` | 修正 15 → 16 层 |
+| `docs/ROMS_processing.md` | `docs/roms.md` | 保留（层数正确），补索引与哨兵值口径 |
 | `CLAUDE.md` | 保留（工具受益），改为指向新结构 | 更新 |
 
 ### 3.3 配置单一真相源（示例）
@@ -284,7 +307,7 @@ roms:
 | 约定 | 值 |
 |---|---|
 | 标准深度层 | 14 层，`[0,20,…,400]`，CMEMS 与 ROMS 共用 |
-| ROMS 额外层 | 索引 0 = 表层；索引 15 = 底层（哨兵 `-99999`） |
+| ROMS 额外层 | 索引 14 = 底层（哨兵 `-99999`）；固定层共 14 层（0 + 20…400） |
 | CMEMS 缺失值 | `NaN`（bottom 产品同） |
 | 时间轴 | ① 保留 source units 的连续时间；② 追加写必须读文件内 `units` 反推，禁止硬编码参考日期 |
 | 产物命名 | `scs_<source>_<product>_<vars>_<YYYYMMDD>-<YYYYMMDD>_<res>deg_<nlev>.nc` |
@@ -312,13 +335,13 @@ roms:
 
 | 动作 |
 |---|
-| 修正 `docs/ROMS_processing.md` 的 15 → 16 层（含索引表） |
+| 修正 `README.md` / `TECHNICAL.md` / `CLAUDE.md` / `case_01` docstring 的 16 → **15 层** |
 | 修正 `CLAUDE.md` 中 `02_process_cmems.py` → `process_cmems.py` |
 | `requirements.txt` 补 `scipy`、`numpy`；新增 `environment.yml`，把 env 名与路径写对 |
 | 文档里的失效绝对路径改为占位符 `<PROJECT_ROOT>/…` 并说明取代方法 |
 | README 顶部加"当前状态"提示（哪些路径需先配置） |
 
-**验收**：`grep -r "ChatWithAI\|D:/ROMS\|E:/ROMS" docs README.md CLAUDE.md` 无结果；`grep -rn "15 层" docs` 无结果。
+**验收**：`grep -r "ChatWithAI\|D:/ROMS\|E:/ROMS" docs README.md CLAUDE.md` 无结果；`grep -rn "16 层\|16 fixed\|× 16" *.md docs` 无结果。
 
 ### P2 · 结构迁移（2–4 h，纯搬移）
 
@@ -379,7 +402,7 @@ roms:
 ## 6. Top 5 —— 现在就能做（合计 < 1 h）
 
 1. `git tag pre-refactor`（30 秒，先有回滚点）
-2. 修 `docs/ROMS_processing.md` 的 15 → 16 层（1 分钟，收益最高的一处文档修正）
+2. 修 `README.md` / `TECHNICAL.md` / `CLAUDE.md` 的 16 → 15 层（1 分钟，收益最高的一处文档修正）
 3. `requirements.txt` 补 `scipy`（1 分钟）
 4. `view.py`：删掉未使用的 `import config`，把 `DEFAULT_VAR` 改成与默认文件匹配的 `no3_bottom`（2 分钟）
 5. 把 `case_01_process_roms.py` 和 `config.py` 里失效的绝对路径改成 `data/raw/...` 相对路径（5 分钟，为 P2 铺路）

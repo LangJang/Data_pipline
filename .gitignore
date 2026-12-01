@@ -12,6 +12,19 @@ build/
 # Generated output
 output/
 
+# Data directory (raw / interim / processed NetCDF live here, never in git)
+data/
+
+# Local, machine-specific configuration
+configs/local.yaml
+
+# Local scratch: verification libs, temp files, pytest cache
+.venv/
+.pylibs/
+.tmp/
+.pytest_cache/
+tests/_scratch/
+
 # Generated images/plots
 *.png
 *.jpg

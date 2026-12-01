@@ -1,0 +1,24 @@
+# SCS oceanographic data pipeline — reproducible environment
+#   conda env create -f environment.yml
+#   conda activate scs
+#
+# Replaces the previously documented (and no longer existing) environment
+# D:/PYTHON/envs/copernicus.
+name: scs
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy>=1.24
+  - xarray>=2023.0
+  - pandas>=2.0
+  - netcdf4>=1.6
+  - scipy>=1.10
+  - pyyaml>=6.0
+  - tqdm>=4.66
+  - matplotlib>=3.7
+  - cartopy>=0.21
+  - pytest>=7.0
+  - pip
+  - pip:
+      - copernicusmarine>=2.0.0

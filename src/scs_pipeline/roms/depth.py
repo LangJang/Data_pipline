@@ -4,18 +4,19 @@ ROMS Sigma-to-Z Depth Level Extractor
 ======================================
 将 ROMS 日平均文件中的地形跟随 S 坐标三维变量插值到固定深度层。
 
-Depth levels (16 levels):
+Depth levels (15 levels):
     0        - 表层 (surface)    : 直接取顶部 sigma 层值
     20,40,60,80,100,120,140,160,
-    200,250,300,350,400          : 线性插值到固定深度
+    200,250,300,350,400          : 线性插值到固定深度 (13 层)
     -99999   - 底层 (bottom)     : 直接取底部 sigma 层值 (flag value)
+
+索引 0–13 与 CMEMS 的 14 层标准深度一一对应，索引 14 (bottom) 为 ROMS 独有。
 
 Author: Generated for ROMS daily processing
 Date: 2026-07-27
 """
 
 import os
-import sys
 import time
 import glob
 import argparse
@@ -23,29 +24,29 @@ import numpy as np
 import netCDF4 as nc
 from datetime import datetime
 
+from ..constants import ROMS_DEPTH_VALUES, ROMS_FILL_VALUE
+from ..settings import get_settings
+
 # ============================================================================
 # Configuration
 # ============================================================================
 
-# --- 路径配置 (直接在这里填, 然后 python case_01_process_roms.py 回车即可) ---
-INPUT_DIR  = r"D:/ChatWithAI/SCS_data/data"
-OUTPUT_DIR = r"D:/ChatWithAI/Downloading_CEMES/output/roms"
 FILE_PATTERN = "roms_avg_*Z12.nc"
 START_DATE = ""   # YYYYMMDD, 留空 "" = 全部
 END_DATE   = ""  # YYYYMMDD, 留空 "" = 全部
+# 输入/输出目录由 configs/default.yaml 提供 (roms.raw_dir / roms.out_dir)
 # ---------------------------------------------------------------------------
 
 # Vtransform=2 depth formula parameter (from file metadata)
 HC = 100.0  # critical depth, will be read from file
 
-# Target depth levels: 14 intermediate + surface + bottom
-TARGET_DEPTHS = [20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400]
-N_INTERP_DEPTHS = len(TARGET_DEPTHS)  # 14
-N_TOTAL_DEPTHS = N_INTERP_DEPTHS + 2  # 16: surface + interp + bottom
+# Target depth levels: 13 intermediate + surface + bottom = 15 (see constants.py)
+TARGET_DEPTHS = [float(d) for d in ROMS_DEPTH_VALUES[1:-1]]
+N_INTERP_DEPTHS = len(TARGET_DEPTHS)  # 13
+N_TOTAL_DEPTHS = N_INTERP_DEPTHS + 2  # 15: surface + interp + bottom
 
-OUTPUT_DEPTH_VALUES = np.array(
-    [0.0] + TARGET_DEPTHS + [-99999.0], dtype=np.float32
-)
+OUTPUT_DEPTH_VALUES = ROMS_DEPTH_VALUES
+
 
 # Variables with vertical dimension on s_rho (RHO points) or on specific grids
 S_RHO_VARS = {
@@ -97,7 +98,7 @@ ALL_3D_VARS.update(S_RHO_U_VARS)
 ALL_3D_VARS.update(S_RHO_V_VARS)
 ALL_3D_VARS.update(S_W_VARS)
 
-FILL_VALUE = np.float32(1.0e37)
+FILL_VALUE = ROMS_FILL_VALUE
 
 # ============================================================================
 # Depth computation
@@ -199,7 +200,7 @@ def interp_to_depth_levels(data_3d, z_3d, h_2d, mask_2d, fill_value=FILL_VALUE):
         Field values at output depth levels.
     """
     ns, ny, nx = data_3d.shape
-    n_out = N_TOTAL_DEPTHS  # 16
+    n_out = N_TOTAL_DEPTHS  # 15
 
     # Output array, filled initially
     result = np.full((n_out, ny, nx), fill_value, dtype=np.float32)
@@ -470,24 +471,26 @@ def process_file(input_path, output_path):
 # ============================================================================
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='ROMS sigma-to-z depth level extractor'
+        prog='scs-pipeline roms-depth',
+        description='ROMS sigma-to-z depth level extractor',
     )
     parser.add_argument(
         '--input-dir', '-i',
-        default=INPUT_DIR,
-        help='Input directory containing ROMS avg files',
+        default=None,
+        help='Input directory containing ROMS avg files '
+             '(default: config roms.raw_dir)',
     )
     parser.add_argument(
         '--output-dir', '-o',
-        default=OUTPUT_DIR,
-        help='Output directory for processed files',
+        default=None,
+        help='Output directory for processed files (default: config roms.out_dir)',
     )
     parser.add_argument(
         '--pattern', '-p',
-        default=FILE_PATTERN,
-        help='File glob pattern to match',
+        default=None,
+        help=f'File glob pattern to match (default: {FILE_PATTERN})',
     )
     parser.add_argument(
         '--start-date',
@@ -509,7 +512,20 @@ def main():
         action='store_true',
         help='Overwrite existing output files',
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv=None) -> int:
+    settings = get_settings()
+    args = build_parser().parse_args(argv)
+
+    # -- 默认值（全部来自 configs/default.yaml） ---------------------------
+    if args.input_dir is None:
+        args.input_dir = str(settings.path('roms.raw_dir'))
+    if args.output_dir is None:
+        args.output_dir = str(settings.path('roms.out_dir'))
+    if args.pattern is None:
+        args.pattern = settings.get_in('roms.pattern', FILE_PATTERN)
 
     # Find input files
     pattern = os.path.join(args.input_dir, args.pattern)
@@ -517,7 +533,8 @@ def main():
 
     if not all_files:
         print(f'ERROR: No files matching {pattern}')
-        sys.exit(1)
+        print(f'       input dir: {args.input_dir}')
+        return 1
 
     # Filter by date range
     if args.start_date or args.end_date:
@@ -546,7 +563,7 @@ def main():
             print(f'  {os.path.basename(f)}')
         if len(all_files) > 10:
             print(f'  ... and {len(all_files) - 10} more')
-        return
+        return 0
 
     # Process each file
     n_total = len(all_files)
@@ -599,6 +616,7 @@ def main():
     print(f'  Skipped: {n_skipped}')
     print(f'  Failed:  {n_failed}')
     print(f'  Time:    {t_total/3600:.2f} hours ({t_total/60:.1f} min)')
+    return 0 if n_failed == 0 else 1
 
 
 if __name__ == '__main__':

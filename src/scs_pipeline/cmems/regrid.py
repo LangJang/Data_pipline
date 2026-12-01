@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-CMEMS 数据统一处理脚本
-========================
+CMEMS 数据统一处理
+====================
 将 CMEMS (Copernicus Marine) 原始 NetCDF 数据经过三步处理，输出可直接用于
 对比分析的标准化 NetCDF 文件：
 
@@ -12,12 +12,12 @@ CMEMS 数据统一处理脚本
 三步串联运行，一次调用完成全部处理。
 
 用法:
-    python process_cmems.py                                                   # 使用 config.py 中的默认路径
-    python process_cmems.py -i SCS_BGC_2023.nc -o ./output/SCS_final.nc      # 指定输入/输出
-    python process_cmems.py --time 2023-01-01 2023-12-31                      # 指定时间范围
-    python process_cmems.py --dry-run                                         # 预览参数，不执行
+    scs-pipeline cmems-regrid
+    scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_2023.nc -o data/processed/SCS_final.nc
+    scs-pipeline cmems-regrid --time 2023-01-01 2023-12-31
+    scs-pipeline cmems-regrid --dry-run
 
-原脚本对应关系:
+原脚本对应关系 (重构前):
     02_process_cmems.py  →  步骤 1
     debug.py             →  步骤 2
     compress_cmems.py    →  步骤 3
@@ -27,56 +27,35 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
 import time
-from pathlib import Path
 from typing import List, Optional, Tuple
 
 import netCDF4
 import numpy as np
 import xarray as xr
 
-# ======================================================================
-# 默认配置 — 可直接修改此处，然后 python process_cmems.py 回车即可
-# ======================================================================
-DEFAULT_INPUT  = "SCS_BGC_no3_po4_si_2023-2025.nc"   # 输入文件 (当前目录或绝对路径)
-DEFAULT_OUTPUT = "./output/SCS_cmems_no3_po4_si.nc"   # 最终输出
-DEFAULT_TIME_START = "2023-01-01"
-DEFAULT_TIME_END   = "2023-12-31"
-
-
-# ======================================================================
-# 目标深度层 (14 层, 0–400 m)
-# ======================================================================
-TARGET_DEPTH = np.array(
-    [0, 20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400],
-    dtype=np.float32,
+from ..constants import (
+    COMPRESS_LEVEL,
+    GRID_RESOLUTION,
+    KEEP_FLOAT64_CMEMS,
+    STANDARD_DEPTHS,
 )
+from ..settings import get_settings
+from ..util import elapsed as _elapsed
+from ..util import human_size
 
-# 目标水平分辨率 (度)
-TARGET_RESOLUTION = 0.05
+# ======================================================================
+# 默认值 — 由 configs/default.yaml 提供，命令行参数可覆盖
+# ======================================================================
 
-# 压缩参数
-COMPRESS_LEVEL = 5
-
-# 保持 float64 的坐标变量 (不转为 float32)
-KEEP_FLOAT64 = {"time", "depth", "latitude", "longitude", "lat", "lon"}
+TARGET_DEPTH = STANDARD_DEPTHS
+TARGET_RESOLUTION = GRID_RESOLUTION
+KEEP_FLOAT64 = KEEP_FLOAT64_CMEMS
 
 
 # ======================================================================
 # 工具函数
 # ======================================================================
-
-def _elapsed(t0: float) -> str:
-    """格式化耗时。"""
-    dt = time.time() - t0
-    if dt < 60:
-        return f"{dt:.1f}s"
-    elif dt < 3600:
-        return f"{dt / 60:.1f}min"
-    else:
-        return f"{dt / 3600:.1f}h"
-
 
 def find_coord(ds: xr.Dataset, candidates: List[str]) -> str:
     """从候选名称列表中自动识别数据集中的坐标变量名。"""
@@ -84,15 +63,6 @@ def find_coord(ds: xr.Dataset, candidates: List[str]) -> str:
         if name in ds.coords:
             return name
     raise ValueError(f"找不到坐标变量，候选: {candidates}")
-
-
-def human_size(nbytes: float) -> str:
-    """将字节数转为可读大小。"""
-    for unit in ("B", "KB", "MB", "GB"):
-        if nbytes < 1024:
-            return f"{nbytes:.1f} {unit}"
-        nbytes /= 1024
-    return f"{nbytes:.1f} TB"
 
 
 # ======================================================================
@@ -449,38 +419,39 @@ def step3_compress(
 # 主流程
 # ======================================================================
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        prog="scs-pipeline cmems-regrid",
         description="CMEMS 数据统一处理 — 插值 → 时间修复 → 压缩，一次完成",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
-  python process_cmems.py
-  python process_cmems.py -i SCS_BGC_2023.nc -o ./output/SCS_final.nc
-  python process_cmems.py --time 2023-01-01 2023-12-31
-  python process_cmems.py --dry-run
-  python process_cmems.py --resolution 0.1
+  scs-pipeline cmems-regrid
+  scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_2023.nc -o data/processed/x.nc
+  scs-pipeline cmems-regrid --time 2023-01-01 2023-12-31
+  scs-pipeline cmems-regrid --dry-run
+  scs-pipeline cmems-regrid --resolution 0.1
         """,
     )
 
     parser.add_argument(
         "-i", "--input",
-        default=DEFAULT_INPUT,
-        help=f"输入 NetCDF 文件路径 (默认: {DEFAULT_INPUT})",
+        default=None,
+        help="输入 NetCDF 文件路径 (默认: <cmems.raw_dir>/<download.output_filename>)",
     )
     parser.add_argument(
         "-o", "--output",
-        default=DEFAULT_OUTPUT,
-        help=f"最终输出路径 (默认: {DEFAULT_OUTPUT})",
+        default=None,
+        help="最终输出路径 (默认: <cmems.processed_dir>/SCS_cmems_no3_po4_si.nc)",
     )
     parser.add_argument(
         "--time", nargs=2, metavar=("START", "END"),
-        default=[DEFAULT_TIME_START, DEFAULT_TIME_END],
-        help=f"时间范围 ISO 8601 (默认: {DEFAULT_TIME_START} {DEFAULT_TIME_END})",
+        default=None,
+        help="时间范围 ISO 8601 (默认: config 中的 cmems.time_range)",
     )
     parser.add_argument(
-        "--resolution", type=float, default=TARGET_RESOLUTION,
-        help=f"目标水平分辨率，度 (默认: {TARGET_RESOLUTION})",
+        "--resolution", type=float, default=None,
+        help=f"目标水平分辨率，度 (默认: config 中的 grid.resolution)",
     )
     parser.add_argument(
         "--complevel", type=int, default=COMPRESS_LEVEL,
@@ -497,48 +468,48 @@ def main():
 
     # 深度参数
     parser.add_argument(
-        "--depth-min", type=float, default=0.0,
-        help="目标深度最小值 m (默认: 0)",
+        "--depth-min", type=float, default=None,
+        help="目标深度最小值 m (默认: 标准层最小值)",
     )
     parser.add_argument(
-        "--depth-max", type=float, default=400.0,
-        help="目标深度最大值 m (默认: 400)",
+        "--depth-max", type=float, default=None,
+        help="目标深度最大值 m (默认: 标准层最大值)",
     )
     parser.add_argument(
         "--depth-step", type=float, default=None,
         help="目标深度步长 m (默认: 自动使用标准 14 层)",
     )
+    return parser
 
-    # config.py 路径覆盖
-    parser.add_argument(
-        "--config-input", action="store_true",
-        help="使用 config.py 中的 cmems_file / final_cmes_file 路径",
-    )
 
-    args = parser.parse_args()
+def main(argv: Optional[List[str]] = None) -> int:
+    settings = get_settings()
+    args = build_parser().parse_args(argv)
+
+    # -- 默认值（全部来自 configs/default.yaml） ---------------------------
+    if args.input is None:
+        args.input = str(
+            settings.path("cmems.raw_dir")
+            / settings.get_in("cmems.download.output_filename",
+                              "SCS_BGC_no3_po4_si_2023-2025.nc")
+        )
+    if args.output is None:
+        args.output = str(settings.path("cmems.processed_dir") / "SCS_cmems_no3_po4_si.nc")
+    if args.time is None:
+        args.time = list(settings.get_in("cmems.time_range", ["2023-01-01", "2023-12-31"]))
+    if args.resolution is None:
+        args.resolution = float(settings.get_in("grid.resolution", GRID_RESOLUTION))
+    if args.depth_min is None:
+        args.depth_min = float(STANDARD_DEPTHS.min())
+    if args.depth_max is None:
+        args.depth_max = float(STANDARD_DEPTHS.max())
 
     # -- 解析路径 ---------------------------------------------------------
-    if args.config_input:
-        try:
-            import config
-            input_path = config.cmems_file
-            final_output = config.final_cmes_file
-            temp_output = config.pre_cmes_file
-            print(f"[config.py] 输入: {input_path}")
-            print(f"[config.py] 中间: {temp_output}")
-            print(f"[config.py] 输出: {final_output}")
-        except ImportError:
-            print("[WARN] 无法导入 config.py，使用命令行参数。")
-            input_path = args.input
-            final_output = args.output
-            temp_output = str(Path(final_output).with_suffix("")) + "_temp.nc"
-    else:
-        input_path = args.input
-        final_output = args.output
-        # 中间文件放在输出目录
-        out_dir = os.path.dirname(os.path.abspath(final_output))
-        os.makedirs(out_dir, exist_ok=True)
-        temp_output = os.path.join(out_dir, ".cmems_temp.nc")
+    input_path = args.input
+    final_output = args.output
+    out_dir = os.path.dirname(os.path.abspath(final_output))
+    os.makedirs(out_dir, exist_ok=True)
+    temp_output = os.path.join(out_dir, ".cmems_temp.nc")
 
     # -- 解析深度 ---------------------------------------------------------
     if args.depth_step is not None:
@@ -553,18 +524,18 @@ def main():
               f"(步长 {args.depth_step} m)")
     else:
         # 使用标准 14 层，但适配 min/max
-        mask = (TARGET_DEPTH >= args.depth_min) & (TARGET_DEPTH <= args.depth_max)
-        target_depth = TARGET_DEPTH[mask].copy()
+        mask = (STANDARD_DEPTHS >= args.depth_min) & (STANDARD_DEPTHS <= args.depth_max)
+        target_depth = STANDARD_DEPTHS[mask].copy()
         if len(target_depth) == 0:
             print("[ERROR] 深度范围与标准层无交集。")
-            sys.exit(1)
+            return 1
         print(f"[标准深度] {len(target_depth)} 层: "
               f"{target_depth[0]:.0f}–{target_depth[-1]:.0f} m")
 
     # -- 检查输入文件 -----------------------------------------------------
     if not args.dry_run and not os.path.exists(input_path):
         print(f"\n[ERROR] 输入文件不存在: {input_path}")
-        sys.exit(1)
+        return 1
 
     # -- 打印总览 ---------------------------------------------------------
     print("\n" + "█" * 65)
@@ -624,6 +595,7 @@ def main():
     if not args.dry_run and os.path.exists(final_output):
         print(f"  文件大小: {human_size(os.path.getsize(final_output))}")
     print("=" * 65 + "\n")
+    return 0
 
 
 if __name__ == "__main__":

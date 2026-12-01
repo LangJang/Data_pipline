@@ -5,10 +5,10 @@ NetCDF 数据查看与预览绘图
 快速查看下载的 Copernicus Marine NetCDF 文件结构，绘制预览图。
 
 用法:
-    python view.py SCS_BGC_DO_CHL_2025.nc              # 查看文件信息
-    python view.py SCS_BGC_DO_CHL_2025.nc --plot       # 查看信息 + 默认出图
-    python view.py SCS_BGC_DO_CHL_2025.nc --var chl --time 0 --depth 0   # 指定变量/时刻/深度
-    python view.py *.nc --plot                          # 批量查看多个文件
+    scs-pipeline preview                                   # 配置中的默认文件
+    scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc
+    scs-pipeline preview file.nc --plot                     # 信息 + 三合一预览图
+    scs-pipeline preview file.nc --var chl --time 0 --depth 0 --plot
 """
 
 from __future__ import annotations
@@ -23,17 +23,18 @@ import xarray as xr
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
 import matplotlib.ticker as mticker
-import config
+
+from ..settings import get_settings
 
 
 # ======================================================================
-# 默认文件路径 — 直接改这里, 然后 python view.py 回车即可查看
+# 默认值 — 来自 configs/default.yaml 的 viz 段，命令行参数可覆盖
 # ======================================================================
-DEFAULT_FILE = "output/SCS_bottom_cmems.nc"   # ← 改成你想看的文件名
-DEFAULT_VAR  = "temp"                        # ← 默认绘图的变量
-DEFAULT_TIME = 0                            # ← 时间索引
-DEFAULT_DEPTH = 0                           # ← 深度索引 (0 = 表层)
-DEFAULT_PLOT = True                         # ← True = 默认出图, False = 仅看信息
+DEFAULT_FILE = "data/processed/SCS_bottom_cmems.nc"
+DEFAULT_VAR = None
+DEFAULT_TIME = 0
+DEFAULT_DEPTH = 0
+DEFAULT_PLOT = True
 
 
 # ======================================================================
@@ -139,7 +140,7 @@ def plot_preview(
     if var_name not in ds.data_vars:
         available = list(ds.data_vars)
         print(f"\n变量 '{var_name}' 不存在。可选: {available}")
-        sys.exit(1)
+        return False
 
     da = ds[var_name]
     unit = da.attrs.get("units", "")
@@ -153,7 +154,7 @@ def plot_preview(
 
     if not (has_lat and has_lon):
         print("数据没有经纬度坐标, 无法绘制地图。")
-        return
+        return False
 
     # --- 选择中心点 ---
     lat = da["latitude"].values
@@ -263,43 +264,51 @@ def plot_preview(
     plt.savefig(out_name, dpi=150, bbox_inches="tight")
     plt.show()
     print(f"  → 图已保存: {out_name}")
+    return True
 
 
 # ======================================================================
 # CLI
 # ======================================================================
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        prog="scs-pipeline preview",
         description="NetCDF 数据查看与预览绘图",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
-  python view.py SCS_BGC_DO_CHL_2025.nc
-  python view.py SCS_BGC_DO_CHL_2025.nc --plot
-  python view.py SCS_BGC_DO_CHL_2025.nc --var chl --time 0 --depth 0 --plot
-  python view.py SCS_BGC_*.nc --plot
+  scs-pipeline preview
+  scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc
+  scs-pipeline preview file.nc --plot
+  scs-pipeline preview file.nc --var chl --time 0 --depth 0 --plot
         """,
     )
-    parser.add_argument("files", nargs="*", help="NetCDF 文件路径 (不填则用 DEFAULT_FILE)")
+    parser.add_argument("files", nargs="*", help="NetCDF 文件路径 (不填则用 config 中的 viz.file)")
     parser.add_argument("--plot", action="store_true", default=None, help="绘制预览图")
-    parser.add_argument("--var", default=None, help="要绘图的变量名 (不指定则用 DEFAULT_VAR)")
-    parser.add_argument("--time", type=int, default=None, help="时间索引 (默认 DEFAULT_TIME)")
-    parser.add_argument("--depth", type=int, default=None, help="深度索引 (默认 DEFAULT_DEPTH)")
+    parser.add_argument("--var", default=None, help="要绘图的变量名 (默认取文件第一个变量)")
+    parser.add_argument("--time", type=int, default=None, help="时间索引")
+    parser.add_argument("--depth", type=int, default=None, help="深度索引")
+    return parser
 
-    args = parser.parse_args()
 
-    # 无文件参数时使用默认配置
-    files = args.files if args.files else [DEFAULT_FILE]
-    plot = args.plot if args.plot is not None else DEFAULT_PLOT
-    var = args.var if args.var is not None else DEFAULT_VAR
-    time_idx = args.time if args.time is not None else DEFAULT_TIME
-    depth_idx = args.depth if args.depth is not None else DEFAULT_DEPTH
+def main(argv=None) -> int:
+    settings = get_settings()
+    args = build_parser().parse_args(argv)
 
+    # 无文件参数时使用配置中的默认值
+    files = args.files if args.files else [str(settings.path("viz.file"))]
+    plot = args.plot if args.plot is not None else bool(settings.get_in("viz.plot", DEFAULT_PLOT))
+    var = args.var if args.var is not None else settings.get_in("viz.var")
+    time_idx = args.time if args.time is not None else int(settings.get_in("viz.time", DEFAULT_TIME))
+    depth_idx = args.depth if args.depth is not None else int(settings.get_in("viz.depth", DEFAULT_DEPTH))
+
+    missing = 0
     for filepath in files:
         p = Path(filepath)
         if not p.exists():
             print(f"文件不存在: {filepath}")
+            missing += 1
             continue
 
         ds = xr.open_dataset(filepath)
@@ -311,8 +320,12 @@ def main():
                 var_name = list(ds.data_vars)[0]
                 print(f"\n未指定 --var, 使用第一个变量: {var_name}")
 
-            plot_preview(ds, var_name, filepath, time_idx=time_idx, depth_idx=depth_idx)
+            if not plot_preview(ds, var_name, filepath, time_idx=time_idx, depth_idx=depth_idx):
+                missing += 1
+
+    return 1 if missing else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
+

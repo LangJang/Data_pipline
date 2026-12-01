@@ -9,10 +9,10 @@ CMEMS 海底数据层提取
 为各格点的最深非 NaN 层值——实际深度随局地水深变化（12 m ~ 5698 m）。
 
 用法:
-    python extract_cmems_bottom.py                      # 默认配置
-    python extract_cmems_bottom.py --dry-run            # 预览参数
-    python extract_cmems_bottom.py -o ./output/SCS_bottom.nc
-    python extract_cmems_bottom.py --time 2023-01-01 2023-12-31  # 时间范围
+    scs-pipeline cmems-bottom                       # 使用 configs/default.yaml
+    scs-pipeline cmems-bottom --dry-run             # 预览参数
+    scs-pipeline cmems-bottom -o data/processed/SCS_bottom_cmems.nc
+    scs-pipeline cmems-bottom --time 2023-01-01 2023-12-31
 
 输出:
     SCS_bottom_cmems.nc
@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -33,56 +32,16 @@ from typing import Dict, List, Optional, Tuple
 import netCDF4
 import numpy as np
 import xarray as xr
-from scipy.interpolate import RegularGridInterpolator
+from ..constants import COMPRESS_LEVEL, GRID_RESOLUTION, KEEP_FLOAT64_BOTTOM
+from ..settings import get_settings
+from ..util import elapsed as _elapsed
+from ..util import format_seconds as _format_seconds
+from ..util import human_size
 
-# ======================================================================
-# 默认配置
-# ======================================================================
+# RegularGridInterpolator 在 interpolate_horizontal 内部延迟导入，
+# 使得 --help / --dry-run 等路径不依赖 SciPy。
 
-# 输入文件 → 变量列表  (顺序: 第一个文件用于定义目标网格和 bottom_depth)
-FILE_CONFIG: Dict[str, List[str]] = {
-    "SCS_BGC_no3_po4_si_2023-2025.nc": ["no3", "po4", "si"],
-    "SCS_BGC_DO_CHL_2025.nc":           ["o2", "chl"],
-    "SCS_BGC_PH_2023-2025.nc":          ["ph"],
-}
-
-BASE_DIR = Path(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_OUTPUT = str(BASE_DIR / "output" / "SCS_bottom_cmems.nc")
-TARGET_RESOLUTION = 0.05
-COMPRESS_LEVEL = 5
-KEEP_FLOAT64 = {"latitude", "longitude"}
-
-
-# ======================================================================
-# 工具函数
-# ======================================================================
-
-def _elapsed(t0: float) -> str:
-    dt = time.time() - t0
-    if dt < 60:
-        return f"{dt:.1f}s"
-    elif dt < 3600:
-        return f"{dt / 60:.1f}min"
-    else:
-        return f"{dt / 3600:.1f}h"
-
-
-def human_size(nbytes: float) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if nbytes < 1024:
-            return f"{nbytes:.1f} {unit}"
-        nbytes /= 1024
-    return f"{nbytes:.1f} TB"
-
-
-def _format_seconds(secs: float) -> str:
-    """将纯秒数转为可读时间字符串 (不同于 _elapsed, 这是纯时长, 不减去当前时间)。"""
-    if secs < 60:
-        return f"{secs:.0f}s"
-    elif secs < 3600:
-        return f"{secs / 60:.0f}min"
-    else:
-        return f"{secs / 3600:.1f}h"
+KEEP_FLOAT64 = KEEP_FLOAT64_BOTTOM
 
 
 # ======================================================================
@@ -148,6 +107,8 @@ def interpolate_horizontal(
     """
     双线性水平插值，src (src_lat × src_lon) → tgt (tgt_lat × tgt_lon)。
     """
+    from scipy.interpolate import RegularGridInterpolator
+
     interp = RegularGridInterpolator(
         (src_lat, src_lon),
         values_2d,
@@ -185,21 +146,22 @@ def build_target_grid(
 # 主流程
 # ======================================================================
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        prog="scs-pipeline cmems-bottom",
         description="CMEMS 海底数据层提取 — 每个格点最深有效值 → 0.05° 水平插值",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
-  python extract_cmems_bottom.py
-  python extract_cmems_bottom.py --dry-run
-  python extract_cmems_bottom.py -o ./output/SCS_bottom.nc
-  python extract_cmems_bottom.py --time 2023-01-01 2023-12-31
+  scs-pipeline cmems-bottom
+  scs-pipeline cmems-bottom --dry-run
+  scs-pipeline cmems-bottom -o data/processed/SCS_bottom_cmems.nc
+  scs-pipeline cmems-bottom --time 2023-01-01 2023-12-31
         """,
     )
     parser.add_argument(
-        "-o", "--output", default=DEFAULT_OUTPUT,
-        help=f"输出文件路径 (默认: {DEFAULT_OUTPUT})",
+        "-o", "--output", default=None,
+        help="输出文件路径 (默认: <cmems.processed_dir>/SCS_bottom_cmems.nc)",
     )
     parser.add_argument(
         "--time", nargs=2, metavar=("START", "END"),
@@ -207,27 +169,45 @@ def main():
         help="时间范围 ISO 8601 (默认: 全部)",
     )
     parser.add_argument(
-        "--resolution", type=float, default=TARGET_RESOLUTION,
-        help=f"目标水平分辨率 (默认: {TARGET_RESOLUTION})",
+        "--resolution", type=float, default=None,
+        help="目标水平分辨率 (默认: config 中的 grid.resolution)",
     )
     parser.add_argument(
         "--dry-run", action="store_true",
         help="仅打印参数，不执行处理",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    settings = get_settings()
+    args = build_parser().parse_args(argv)
+
+    # -- 默认值（全部来自 configs/default.yaml） ---------------------------
+    if args.output is None:
+        args.output = str(settings.path("cmems.processed_dir") / "SCS_bottom_cmems.nc")
+    if args.resolution is None:
+        args.resolution = float(settings.get_in("grid.resolution", GRID_RESOLUTION))
+
+    raw_dir = settings.path("cmems.raw_dir")
+    file_config: Dict[str, List[str]] = dict(settings.get_in("cmems.datasets") or {})
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
 
     # -- 验证输入文件 -----------------------------------------------------
     file_map: Dict[str, List[str]] = {}
-    for fname, vars_ in FILE_CONFIG.items():
-        fpath = BASE_DIR / fname
+    for fname, vars_ in file_config.items():
+        fpath = raw_dir / fname
         if fpath.exists():
             file_map[str(fpath)] = vars_
         else:
             print(f"[WARN] 跳过不存在的文件: {fpath}")
 
     if not file_map:
-        print("[ERROR] 没有找到任何输入文件。")
-        sys.exit(1)
+        print(f"[ERROR] 没有找到任何输入文件。")
+        print(f"        输入目录: {raw_dir}")
+        print(f"        期望文件: {', '.join(file_config) or '(未配置 cmems.datasets)'}")
+        return 1
 
     # -- 打印总览 ---------------------------------------------------------
     print("█" * 60)
@@ -246,7 +226,7 @@ def main():
 
     if args.dry_run:
         print("\n[DRY RUN] 完成。")
-        return
+        return 0
 
     # ==================================================================
     # Phase 1: 打开所有源文件，收集元数据
@@ -558,6 +538,7 @@ def main():
     print(f"  全部完成!")
     print(f"  输出: {args.output}")
     print(f"{'=' * 60}\n")
+    return 0
 
 
 if __name__ == "__main__":

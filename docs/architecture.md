@@ -85,7 +85,7 @@ The pipeline ingests two independent oceanographic data sources and projects bot
 | Interpolate | CMEMS | `process_cmems.py` step 1 | Raw `.nc` | `cmems_uniform.nc` | 0.05° × 14 depths |
 | Compress | CMEMS | `process_cmems.py` step 3 | Uniform `.nc` | Final `.nc` | 0.05° × 14 depths |
 | Bottom extract | CMEMS | `extract_cmems_bottom.py` | Raw `.nc` | `SCS_bottom_cmems.nc` | 0.05° × 2D (no depth) |
-| Depth interp | ROMS | `case_01_process_roms.py` | ROMS avg `.nc` | Depth-interpolated `.nc` | Native × 16 depths |
+| Depth interp | ROMS | `case_01_process_roms.py` | ROMS avg `.nc` | Depth-interpolated `.nc` | Native × 15 depths |
 
 ---
 
@@ -313,7 +313,7 @@ Depth:   0  20  40  60  80  100  120  140  160  200  250  300  350  400  (meters
 | Coordinate type | z-level (geopotential) | Sigma (terrain-following) |
 | Depth convention | Positive downward | Negative (below MSL) after transform |
 | Levels (raw) | 50–75 (non-uniform, 0.5–5700 m) | 45 (s_rho) + 46 (s_w) |
-| Levels (processed) | 14 standard (0–400 m) | 16 (surface + 14 std + bottom) |
+| Levels (processed) | 14 standard (0–400 m) | 15 (14 standard + bottom) |
 | Bottom layer | Per-pixel deepest valid z-level | Deepest sigma layer (flag: -99999) |
 
 ### 7.3 Arakawa-C Grid (ROMS)
@@ -368,7 +368,7 @@ Variables: `{var}_bottom(time, lat, lon)`, `bottom_depth(lat, lon)`. No depth di
 | Dimension | Size | Description |
 |-----------|------|-------------|
 | ocean_time | 1 | Single day |
-| depth | 16 | Surface + 14 standard + bottom (-99999) |
+| depth | 15 | 14 standard (0 + 20…400) + bottom (-99999) |
 | eta_rho | 1668 | Native ROMS grid |
 | xi_rho | 2340 | Native ROMS grid |
 
@@ -383,21 +383,26 @@ Variables: `{var}_bottom(time, lat, lon)`, `bottom_depth(lat, lon)`. No depth di
 
 ## 9. Script Reference
 
-### Active Scripts
+### Package layout
 
-| Script | Type | Description |
-|--------|------|-------------|
-| `simple_download.py` | Data acquisition | CMEMS downloader with inline parameters |
-| `process_cmems.py` | Processing | Unified 3-step CMEMS processor (interpolate → repair → compress) |
-| `extract_cmems_bottom.py` | Processing | CMEMS per-pixel deepest valid layer extractor |
-| `case_01_process_roms.py` | Processing | ROMS sigma→depth batch interpolator (Vtransform=2) |
-| `view.py` | Visualization | NetCDF file info + 3-panel preview plots (map, time series, profile) |
-| `check_input.py` | Utility | Compare ROMS vs CMEMS input file structures side-by-side |
-| `find.py` | Utility | Explore CMEMS dataset variables via copernicusmarine API |
-| `look.py` | Utility | Quick xarray dataset structure dump |
-| `config.py` | Configuration | Centralized absolute paths for input/output files |
+| Module | Command | Description |
+|--------|---------|-------------|
+| `scs_pipeline/cmems/download.py` | `download` | CMEMS subset downloader (params from `configs/default.yaml`) |
+| `scs_pipeline/cmems/regrid.py` | `cmems-regrid` | Unified 3-step CMEMS processor (interpolate → repair → compress) |
+| `scs_pipeline/cmems/bottom.py` | `cmems-bottom` | CMEMS per-pixel deepest valid layer extractor |
+| `scs_pipeline/roms/depth.py` | `roms-depth` | ROMS sigma→depth batch interpolator (Vtransform=2) |
+| `scs_pipeline/viz/preview.py` | `preview` | NetCDF file info + 3-panel preview plots (map, time series, profile) |
+| `scs_pipeline/tools.py` | `inspect`, `probe` | File-structure dump and CMEMS dataset exploration |
+| `scs_pipeline/cli.py` | — | Command dispatcher (`scs-pipeline <command>`) |
+| `scs_pipeline/settings.py` | — | YAML config loading, path resolution, validation |
+| `scs_pipeline/constants.py` | — | Single definition of depth grids, sentinels, compression |
 
-### Visualization (`view.py`)
+> The pre-refactor layout (flat scripts `simple_download.py`, `process_cmems.py`,
+> `extract_cmems_bottom.py`, `case_01_process_roms.py`, `view.py`, `config.py`)
+> is preserved in the git tag `pre-refactor` and mapped one-to-one onto the
+> modules above.
+
+### Visualization (`preview`)
 
 Three-panel preview plot:
 1. **(a) Map** — horizontal slice at selected time and depth with cartopy coastline
@@ -405,7 +410,7 @@ Three-panel preview plot:
 3. **(c) Vertical Profile** — depth profile at central grid point
 
 ```bash
-python view.py SCS_BGC_DO_CHL_2025.nc --var chl --time 0 --depth 0 --plot
+scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc --var chl --time 0 --depth 0 --plot
 ```
 
 ---
@@ -432,16 +437,19 @@ cartopy >= 0.21.0           # Map projections
 tqdm >= 4.66.0              # Progress bars
 ```
 
-### File Paths (`config.py`)
+### File Paths (`configs/default.yaml`)
 
-All input/output paths are centralized in `config.py`. Key variables:
+All paths live in one YAML file and are resolved against the project root
+(the directory holding `pyproject.toml`), never against the current working
+directory. `configs/local.yaml` (git-ignored) overrides it per machine.
 
-```python
-roms_file       # ROMS input file path
-output_file     # ROMS processed output path
-cmems_file      # CMEMS raw input file path
-pre_cmes_file   # CMEMS intermediate (0.05° × 14 depths)
-final_cmes_file # CMEMS final compressed output
+```yaml
+cmems.raw_dir        # raw CMEMS downloads
+cmems.interim_dir    # intermediate products
+cmems.processed_dir  # final CMEMS products
+cmems.datasets       # filename -> variables, for cmems-bottom
+roms.raw_dir         # ROMS daily files
+roms.out_dir         # depth-interpolated ROMS output
 ```
 
 ### CMEMS Credentials

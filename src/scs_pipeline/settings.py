@@ -1,0 +1,251 @@
+"""Configuration loading, path resolution and validation.
+
+One YAML file (``configs/default.yaml``) is the single source of truth for every
+path and knob in the pipeline. ``configs/local.yaml`` -- git-ignored -- is
+deep-merged on top of it for machine-specific paths.
+
+Resolution rules, applied everywhere without exception:
+
+1. Every relative path in the config is resolved against the **project root**
+   (the directory holding ``pyproject.toml``), never against the current
+   working directory.
+2. ``configs/local.yaml`` overrides ``configs/default.yaml`` key by key.
+3. ``SCS_PIPELINE_ROOT`` overrides project-root detection and ``SCS_CONFIG``
+   overrides the config path; a ``--config`` command line flag wins over both.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+#: Config file looked up relative to the project root when none is given.
+DEFAULT_CONFIG = "configs/default.yaml"
+
+#: Machine-specific override file, merged on top of the default config.
+LOCAL_CONFIG = "configs/local.yaml"
+
+#: Environment variable pointing at an alternative project root.
+ROOT_ENV = "SCS_PIPELINE_ROOT"
+
+#: Environment variable pointing at an alternative config file.
+CONFIG_ENV = "SCS_CONFIG"
+
+
+class ConfigError(RuntimeError):
+    """Raised when the configuration is missing, unreadable or invalid."""
+
+
+# ---------------------------------------------------------------------------
+# Project root
+# ---------------------------------------------------------------------------
+
+def project_root() -> Path:
+    """Return the project root, i.e. the directory containing pyproject.toml."""
+    env = os.environ.get(ROOT_ENV)
+    if env:
+        root = Path(env).expanduser().resolve()
+        if not root.is_dir():
+            raise ConfigError(f"{ROOT_ENV}={env!r} is not a directory")
+        return root
+
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "pyproject.toml").is_file():
+            return parent
+
+    return Path.cwd()
+
+
+# ---------------------------------------------------------------------------
+# Deep merge
+# ---------------------------------------------------------------------------
+
+def _deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict:
+    merged = copy.deepcopy(dict(base))
+    for key, value in override.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# Settings object
+# ---------------------------------------------------------------------------
+
+class Settings(Mapping):
+    """Read-only, path-aware view over the merged configuration."""
+
+    def __init__(self, data: Mapping[str, Any], root: Path, source: Path):
+        self._data = copy.deepcopy(dict(data))
+        self.root = Path(root)
+        self.source = Path(source)
+
+    # -- mapping protocol ---------------------------------------------------
+    def __getitem__(self, key: str) -> Any:
+        return self._data[key]
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __repr__(self) -> str:
+        return f"Settings(root={self.root}, source={self.source})"
+
+    # -- accessors ----------------------------------------------------------
+    def section(self, name: str) -> dict:
+        """Return a top-level section, raising :class:`ConfigError` if absent."""
+        value = self._data.get(name)
+        if not isinstance(value, dict):
+            raise ConfigError(
+                f"missing config section '{name}' in {self.source}"
+            )
+        return value
+
+    def get_in(self, dotted: str, default: Any = None) -> Any:
+        """Return a nested value addressed as ``'cmems.download.time_start'``."""
+        node: Any = self._data
+        for part in dotted.split("."):
+            if not isinstance(node, Mapping) or part not in node:
+                return default
+            node = node[part]
+        return node
+
+    def resolve(self, value: str | os.PathLike) -> Path:
+        """Resolve ``value`` against the project root (absolute paths kept)."""
+        path = Path(value).expanduser()
+        return path if path.is_absolute() else (self.root / path)
+
+    def path(self, dotted: str) -> Path:
+        """Resolve a config value that must denote a path."""
+        value = self.get_in(dotted)
+        if value is None:
+            raise ConfigError(
+                f"missing path config '{dotted}' in {self.source}"
+            )
+        if not isinstance(value, (str, os.PathLike)):
+            raise ConfigError(
+                f"config '{dotted}' should be a path, got {value!r}"
+            )
+        return self.resolve(value)
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+def validate(data: Mapping[str, Any], source: Path) -> None:
+    """Raise :class:`ConfigError` if the merged config cannot be used."""
+
+    def fail(msg: str) -> None:
+        raise ConfigError(f"{source}: {msg}")
+
+    grid = data.get("grid")
+    if not isinstance(grid, Mapping):
+        fail("missing 'grid' section")
+
+    depths = grid.get("standard_depths")
+    if not isinstance(depths, list) or not depths:
+        fail("'grid.standard_depths' must be a non-empty list")
+    try:
+        numeric = [float(d) for d in depths]
+    except (TypeError, ValueError):
+        fail("'grid.standard_depths' must contain numbers")
+    if any(b <= a for a, b in zip(numeric, numeric[1:])):
+        fail("'grid.standard_depths' must be strictly increasing")
+    if numeric[0] < 0:
+        fail("'grid.standard_depths' must be non-negative (positive down)")
+
+    resolution = grid.get("resolution")
+    if not isinstance(resolution, (int, float)) or resolution <= 0:
+        fail("'grid.resolution' must be a positive number")
+
+    complevel = (grid.get("compression") or {}).get("complevel", 5)
+    if not isinstance(complevel, int) or not 1 <= complevel <= 9:
+        fail("'grid.compression.complevel' must be an integer in 1..9")
+
+    for section in ("cmems", "roms"):
+        if not isinstance(data.get(section), Mapping):
+            fail(f"missing '{section}' section")
+
+    datasets = data["cmems"].get("datasets")
+    if datasets is not None and not isinstance(datasets, Mapping):
+        fail("'cmems.datasets' must map filename -> list of variables")
+
+
+# ---------------------------------------------------------------------------
+# Loading
+# ---------------------------------------------------------------------------
+
+def load_settings(
+    config_path: str | os.PathLike | None = None,
+    root: str | os.PathLike | None = None,
+    use_local: bool = True,
+) -> Settings:
+    """Load, merge and validate the configuration."""
+    root_path = Path(root) if root is not None else project_root()
+
+    if config_path is None:
+        config_path = os.environ.get(CONFIG_ENV) or DEFAULT_CONFIG
+    path = Path(config_path)
+    if not path.is_absolute():
+        path = root_path / path
+    if not path.is_file():
+        raise ConfigError(
+            f"config file not found: {path}\n"
+            f"hint: copy configs/local.example.yaml to configs/local.yaml "
+            f"and adjust the paths"
+        )
+
+    with open(path, encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, Mapping):
+        raise ConfigError(f"{path}: top level must be a mapping")
+
+    if use_local:
+        local = root_path / LOCAL_CONFIG
+        if local.is_file() and local.resolve() != path.resolve():
+            with open(local, encoding="utf-8") as handle:
+                override = yaml.safe_load(handle) or {}
+            if not isinstance(override, Mapping):
+                raise ConfigError(f"{local}: top level must be a mapping")
+            data = _deep_merge(data, override)
+
+    validate(data, path)
+    return Settings(data, root_path, path)
+
+
+# ---------------------------------------------------------------------------
+# Process-wide singleton used by the CLI
+# ---------------------------------------------------------------------------
+
+_CACHED: Settings | None = None
+
+
+def get_settings() -> Settings:
+    """Return the process-wide settings, loading them on first use."""
+    global _CACHED
+    if _CACHED is None:
+        _CACHED = load_settings()
+    return _CACHED
+
+
+def set_settings(settings: Settings | None) -> None:
+    """Replace (or clear) the process-wide settings."""
+    global _CACHED
+    _CACHED = settings
+
+
+def load_from_cli(config_path: str | os.PathLike | None) -> Settings:
+    """Load settings honouring an optional ``--config`` value and cache them."""
+    settings = load_settings(config_path) if config_path else load_settings()
+    set_settings(settings)
+    return settings
