@@ -23,7 +23,8 @@ grid:
 cmems:
   raw_dir: data/raw/cmems
   interim_dir: data/interim
-  processed_dir: data/processed
+  # 产物按来源分目录，与 data/processed/roms 对称
+  processed_dir: data/processed/cmems
 
   # Default time window for the regrid / bottom products (ISO 8601).
   time_range: ["2023-01-01", "2023-12-31"]
@@ -55,7 +56,7 @@ roms:
 
 viz:
   # Defaults for `scs-pipeline preview` with no arguments.
-  file: data/processed/SCS_bottom_cmems.nc
+  file: data/processed/cmems/SCS_bottom_cmems.nc
   var: no3_bottom
   time: 0
   depth: 0

@@ -409,6 +409,27 @@ def process_file(input_path, output_path):
                     except Exception: pass
             dvar[:] = gv[:]
 
+        # --- 底层水深（静态 2D，用于与 CMEMS 的 bottom_depth 对齐）---------
+        # 第 15 层（底层）在 depth 坐标里只有 -99999 标记，真实水深由这里给出。
+        # 陆地点（mask=0）写 NaN。
+        bottom_fields = (
+            ('bottom_depth',   h,   mask_rho, ('eta_rho', 'xi_rho')),
+            ('bottom_depth_u', h_u, mask_u,   ('eta_u',   'xi_u')),
+            ('bottom_depth_v', h_v, mask_v,   ('eta_v',   'xi_v')),
+        )
+        for name, h_field, mask_field, bdims in bottom_fields:
+            bottom = np.where(mask_field == 1, h_field, np.nan).astype(np.float32)
+            bvar = dst.createVariable(name, 'f4', bdims,
+                                      fill_value=np.float32(np.nan))
+            bvar.long_name = 'sea floor depth (bathymetry) at this grid point'
+            bvar.units = 'meter'
+            bvar.positive = 'down'
+            bvar.comment = (
+                'time-invariant. NaN over land. Note: the deepest sigma layer '
+                'centre sits slightly above this value (z(s_rho_min) ~ -0.93*h).'
+            )
+            bvar[:] = bottom
+
         # --- Process 3D variables (only these are written) ---
         for var_name, var_cfg in ALL_3D_VARS.items():
             if var_name not in src.variables:
@@ -529,6 +550,104 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def collect_files(input_dir, pattern=FILE_PATTERN, start_date=None, end_date=None):
+    """返回目录下待处理的 ROMS 文件（已排序、已按日期过滤）。"""
+    matched = sorted(glob.glob(os.path.join(input_dir, pattern)))
+    if not (start_date or end_date):
+        return matched
+
+    selected = []
+    for path in matched:
+        date_str = os.path.basename(path).replace('roms_avg_', '').replace('Z12.nc', '')
+        if start_date and date_str < str(start_date):
+            continue
+        if end_date and date_str > str(end_date):
+            continue
+        selected.append(path)
+    return selected
+
+
+def process_directory(input_dir, output_dir, pattern=FILE_PATTERN, start_date=None,
+                      end_date=None, overwrite=False, dry_run=False):
+    """批量处理一个目录，返回统计字典。
+
+    命令行（``scs-pipeline roms-depth``）和 Python 调用共用这一个入口。
+
+    Returns
+    -------
+    dict
+        ``{'total', 'done', 'skipped', 'failed', 'seconds'}``
+    """
+    files = collect_files(input_dir, pattern, start_date, end_date)
+
+    if not files:
+        print(f'ERROR: No files matching {os.path.join(input_dir, pattern)}')
+        print(f'       input dir: {input_dir}')
+        return {'total': 0, 'done': 0, 'skipped': 0, 'failed': 1, 'seconds': 0.0}
+
+    print(f'Found {len(files)} files to process')
+    print(f'Input:  {input_dir}')
+    print(f'Output: {output_dir}')
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    if dry_run:
+        print('\nDRY RUN — files that would be processed:')
+        for path in files[:10]:
+            print(f'  {os.path.basename(path)}')
+        if len(files) > 10:
+            print(f'  ... and {len(files) - 10} more')
+        return {'total': len(files), 'done': 0, 'skipped': 0, 'failed': 0,
+                'seconds': 0.0}
+
+    n_total = len(files)
+    n_processed = n_skipped = n_failed = 0
+    t_total_start = time.time()
+
+    for i, fpath in enumerate(files):
+        fname = os.path.basename(fpath)
+        out_path = os.path.join(output_dir, fname)
+
+        if os.path.exists(out_path) and not overwrite:
+            print(f'[{i+1}/{n_total}] {fname} — SKIPPED (output exists)')
+            n_skipped += 1
+            continue
+
+        print(f'[{i+1}/{n_total}] {fname}')
+        try:
+            process_file(fpath, out_path)
+            n_processed += 1
+        except Exception as exc:                       # noqa: BLE001
+            print(f'  ERROR: {exc}')
+            import traceback
+            traceback.print_exc()
+            n_failed += 1
+            for partial in (out_path, out_path + '.tmp'):
+                if os.path.exists(partial):
+                    try:
+                        os.remove(partial)
+                    except OSError:
+                        pass
+
+        if (i + 1) % 10 == 0:
+            elapsed = time.time() - t_total_start
+            rate = (i + 1) / elapsed * 3600 if elapsed > 0 else 0
+            remaining = (n_total - i - 1) / rate if rate > 0 else 0
+            print(f'\n--- Progress: {i+1}/{n_total} files '
+                  f'(~{rate:.1f} files/hr, ETA {remaining:.1f} hrs) ---\n')
+
+    t_total = time.time() - t_total_start
+    print(f'\n{"=" * 60}')
+    print('Processing complete!')
+    print(f'  Total:   {n_total}')
+    print(f'  Done:    {n_processed}')
+    print(f'  Skipped: {n_skipped}')
+    print(f'  Failed:  {n_failed}')
+    print(f'  Time:    {t_total / 3600:.2f} hours ({t_total / 60:.1f} min)')
+    return {'total': n_total, 'done': n_processed, 'skipped': n_skipped,
+            'failed': n_failed, 'seconds': t_total}
+
+
 def main(argv=None) -> int:
     settings = get_settings()
     args = build_parser().parse_args(argv)
@@ -541,96 +660,16 @@ def main(argv=None) -> int:
     if args.pattern is None:
         args.pattern = settings.get_in('roms.pattern', FILE_PATTERN)
 
-    # Find input files
-    pattern = os.path.join(args.input_dir, args.pattern)
-    all_files = sorted(glob.glob(pattern))
-
-    if not all_files:
-        print(f'ERROR: No files matching {pattern}')
-        print(f'       input dir: {args.input_dir}')
-        return 1
-
-    # Filter by date range
-    if args.start_date or args.end_date:
-        filtered = []
-        for f in all_files:
-            basename = os.path.basename(f)
-            # Extract YYYYMMDD from roms_avg_YYYYMMDDZ12.nc
-            date_str = basename.replace('roms_avg_', '').replace('Z12.nc', '')
-            if args.start_date and date_str < args.start_date:
-                continue
-            if args.end_date and date_str > args.end_date:
-                continue
-            filtered.append(f)
-        all_files = filtered
-
-    print(f'Found {len(all_files)} files to process')
-    print(f'Input:  {args.input_dir}')
-    print(f'Output: {args.output_dir}')
-
-    # Create output directory
-    os.makedirs(args.output_dir, exist_ok=True)
-
-    if args.dry_run:
-        print('\nDRY RUN — files that would be processed:')
-        for f in all_files[:10]:
-            print(f'  {os.path.basename(f)}')
-        if len(all_files) > 10:
-            print(f'  ... and {len(all_files) - 10} more')
-        return 0
-
-    # Process each file
-    n_total = len(all_files)
-    n_processed = 0
-    n_skipped = 0
-    n_failed = 0
-    t_total_start = time.time()
-
-    for i, fpath in enumerate(all_files):
-        fname = os.path.basename(fpath)
-        out_path = os.path.join(args.output_dir, fname)
-
-        # Check if output already exists
-        if os.path.exists(out_path) and not args.overwrite:
-            print(f'[{i+1}/{n_total}] {fname} — SKIPPED (output exists)')
-            n_skipped += 1
-            continue
-
-        print(f'[{i+1}/{n_total}] {fname}')
-        try:
-            process_file(fpath, out_path)
-            n_processed += 1
-        except Exception as e:
-            print(f'  ERROR: {e}')
-            import traceback
-            traceback.print_exc()
-            n_failed += 1
-            # Remove partial output if any
-            for p in [out_path, out_path + '.tmp']:
-                if os.path.exists(p):
-                    try:
-                        os.remove(p)
-                    except Exception:
-                        pass
-
-        # Progress summary every 10 files
-        if (i + 1) % 10 == 0:
-            elapsed = time.time() - t_total_start
-            rate = (i + 1) / elapsed * 3600 if elapsed > 0 else 0
-            remaining = (n_total - i - 1) / rate if rate > 0 else 0
-            print(f'\n--- Progress: {i+1}/{n_total} files '
-                  f'(~{rate:.1f} files/hr, ETA {remaining:.1f} hrs) ---\n')
-
-    # Final summary
-    t_total = time.time() - t_total_start
-    print(f'\n{"="*60}')
-    print(f'Processing complete!')
-    print(f'  Total:   {n_total}')
-    print(f'  Done:    {n_processed}')
-    print(f'  Skipped: {n_skipped}')
-    print(f'  Failed:  {n_failed}')
-    print(f'  Time:    {t_total/3600:.2f} hours ({t_total/60:.1f} min)')
-    return 0 if n_failed == 0 else 1
+    stats = process_directory(
+        input_dir=args.input_dir,
+        output_dir=args.output_dir,
+        pattern=args.pattern,
+        start_date=args.start_date,
+        end_date=args.end_date,
+        overwrite=args.overwrite,
+        dry_run=args.dry_run,
+    )
+    return 0 if stats['failed'] == 0 else 1
 
 
 if __name__ == '__main__':

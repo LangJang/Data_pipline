@@ -64,8 +64,11 @@ pytest -q                     # 31 passed
 data/raw/roms/        ROMS 日均文件，命名 roms_avg_YYYYMMDDZ12.nc
 data/raw/cmems/       CMEMS 原始文件
 data/interim/         中间文件（当前流程不再需要）
-data/processed/       所有产物
+data/processed/roms/  ROMS 产物
+data/processed/cmems/ CMEMS 产物
 ```
+
+两类产物各占一个子目录，命名前缀区分：ROMS 沿用原始文件名，CMEMS 用 `SCS_cmems_<变量>_<时间段>.nc`。
 
 路径一律相对**项目根**（有 `pyproject.toml` 的目录），跟你在哪个目录执行无关。
 `data/` 已被 git 忽略。
@@ -121,7 +124,7 @@ scs-pipeline --config configs/2021-02.yaml download
 | 参数 | 默认 | 作用 |
 |---|---|---|
 | `-i/--input` | 配置里的原始文件 | 输入路径 |
-| `-o/--output` | `data/processed/SCS_cmems_no3_po4_si.nc` | 输出路径 |
+| `-o/--output` | `data/processed/cmems/SCS_cmems_no3_po4_si.nc` | 输出路径 |
 | `--time START END` | `cmems.time_range` | 时间范围 |
 | `--resolution` | `grid.resolution`(0.05) | 目标水平分辨率 |
 | `--complevel` | 5 | zlib 级别 1–9 |
@@ -132,7 +135,7 @@ scs-pipeline --config configs/2021-02.yaml download
 ```powershell
 scs-pipeline cmems-regrid --dry-run
 scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc `
-    -o data/processed/SCS_cmems_no3_po4_si_2021-02.nc --time 2021-02-01 2021-02-28
+    -o data/processed/cmems/SCS_cmems_no3_po4_si_2021-02.nc --time 2021-02-01 2021-02-28
 scs-pipeline cmems-regrid -i <原始> -o <产物> --depth-max 200      # 只要 0–200 m
 ```
 
@@ -141,8 +144,8 @@ scs-pipeline cmems-regrid -i <原始> -o <产物> --depth-max 200      # 只要 
 底层**已经**在 15 层产物的第 15 层里，这个命令只是给还在读 `{var}_bottom` 的旧 notebook 用。
 
 ```powershell
-scs-pipeline cmems-bottom data/processed/SCS_cmems_no3_po4_si_2021-02.nc
-scs-pipeline cmems-bottom <产物> -o data/processed/SCS_bottom_2021-02.nc
+scs-pipeline cmems-bottom data/processed/cmems/SCS_cmems_no3_po4_si_2021-02.nc
+scs-pipeline cmems-bottom <产物> -o data/processed/cmems/SCS_bottom_2021-02.nc
 ```
 
 | 参数 | 说明 |
@@ -182,7 +185,7 @@ scs-pipeline roms-depth --overwrite --start-date 20210201 --end-date 20210201
 网络差时像卡死；纯离线请用 §5.3 的静态预览脚本。
 
 ```powershell
-scs-pipeline preview data/processed/SCS_cmems_PH_2021-02.nc --var ph --plot
+scs-pipeline preview data/processed/cmems/SCS_cmems_PH_2021-02.nc --var ph --plot
 scs-pipeline preview <文件> --var chl --time 0 --depth 3 --plot
 ```
 
@@ -192,6 +195,40 @@ scs-pipeline preview <文件> --var chl --time 0 --depth 3 --plot
 scs-pipeline inspect data/raw/cmems/SCS_BGC_PH_2021-02.nc   # 打印结构
 scs-pipeline inspect                                         # 用配置里的默认输入
 scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 联网看变量
+```
+
+### 3.7 用 Python 调用（不走命令行）
+
+`scripts/run_pipeline.py` 把参数和流程写在一个可编辑的 `.py` 里，适合批处理、调试和改造：
+
+```powershell
+python scripts/run_pipeline.py                                   # ROMS + CMEMS
+python scripts/run_pipeline.py --stages roms --dry-run
+python scripts/run_pipeline.py --stages cmems --config configs/2021-02.yaml
+python scripts/run_pipeline.py --stages roms --start-date 20210201 --end-date 20210205
+python scripts/run_pipeline.py --stages check --checks data/processed/cmems/SCS_cmems_PH_2021-02.nc
+```
+
+| 参数 | 作用 |
+|---|---|
+| `--stages` | `roms` / `cmems` / `legacy-bottom` / `check`，逗号分隔；`all` 全跑 |
+| `--config` | 算例配置（语义同命令行的 `--config`） |
+| `--dry-run` | 只打印，不动数据 |
+| `--overwrite` | ROMS 覆盖已有产物 |
+| `--start-date` / `--end-date` | ROMS 日期过滤 `YYYYMMDD` |
+| `--cmems-input` / `--cmems-output` / `--cmems-time` | CMEMS 输入、输出、时间范围 |
+| `--checks` | check 阶段要检查的产物路径（可多个） |
+
+也可以在别的脚本里 import 里面的函数：
+
+```python
+import sys; sys.path.insert(0, "scripts")
+from run_pipeline import run_roms, run_cmems
+from scs_pipeline.settings import load_settings
+
+settings = load_settings("configs/2021-02.yaml")
+run_roms(settings, start_date="20210201", end_date="20210201")   # 返回统计 dict
+run_cmems(settings, time_range=["2021-02-01", "2021-02-28"])
 ```
 
 ---
@@ -206,17 +243,23 @@ scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 联网看
 | 固定层 | `0, 20, …, 400` | 同左 |
 | 第 15 层 | 最深 sigma 层（值） | 每格点最深有效层（值） |
 | 深度坐标第 15 个值 | `-99999`（标记） | `-99999`（标记） |
-| **底层真实深度** | **产物里没有**（需回原始文件的 `h`） | `bottom_depth(lat, lon)` 变量 |
+| **底层真实深度** | `bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= 地形 `h`，陆地 NaN） | `bottom_depth(lat, lon)`（= 最深有效层的中心深度） |
 | 缺失值 | `1e37`（带 `_FillValue`，xarray 读进来是 NaN） | NaN |
 | 水平网格 | 1668×2340 曲线网格 | 0.05° 规则网格，611×882 |
 | 时间分辨率 | 1 天/文件 | 日（pH 为月） |
 
-> ROMS 产物缺 `bottom_depth` 是目前已知的不对称，见 §9。
+> 两侧的 `bottom_depth` 含义略有差别：ROMS 存的是**海底面**（`h`），CMEMS 存的是**最深层中心**
+> 的深度。ROMS 第 15 层的值其实在 z(s_rho_min) ≈ −0.93·h 处，比 `bottom_depth` 略浅；做严格
+> 位置对比时用 z 而不是 h。详见 §9。
 
 ### 4.2 字段清单
 
 **ROMS 产物**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w (15, eta, xi)`、
-`lon_rho/lat_rho/lon_u/lat_u/lon_v/lat_v`、`mask_rho/mask_u/mask_v`。
+`lon_rho/lat_rho/lon_u/lat_u/lon_v/lat_v`、`mask_rho/mask_u/mask_v`、
+`bottom_depth(eta_rho, xi_rho)`、`bottom_depth_u`、`bottom_depth_v`。
+
+**CMEMS 产物**：`depth(15)`、`time`、`latitude(611)`、`longitude(882)`、
+`{var}(time, depth, lat, lon)`、`bottom_depth(lat, lon)`。
 
 **CMEMS 产物**：`depth(15)`、`time`、`latitude(611)`、`longitude(882)`、
 `{var}(time, depth, lat, lon)`、`bottom_depth(lat, lon)`。
@@ -226,7 +269,7 @@ scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 联网看
 ```python
 import xarray as xr
 
-ds = xr.open_dataset("data/processed/SCS_cmems_no3_po4_si_2021-02.nc")
+ds = xr.open_dataset("data/processed/cmems/SCS_cmems_no3_po4_si_2021-02.nc")
 
 ds.no3.isel(time=0, depth=0)        # 表层
 ds.no3.isel(time=0).sel(depth=200)  # 200 m
@@ -254,7 +297,7 @@ python scripts/check_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
 ### 5.2 `scripts/check_cmems_product.py`
 
 ```powershell
-python scripts/check_cmems_product.py data/processed/SCS_cmems_no3_po4_si_2021-02.nc `
+python scripts/check_cmems_product.py data/processed/cmems/SCS_cmems_no3_po4_si_2021-02.nc `
     --raw data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
 ```
 
@@ -305,10 +348,10 @@ python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.n
 
 # 3. 分层
 scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc `
-    -o data/processed/SCS_cmems_no3_po4_si_2021-02.nc --time 2021-02-01 2021-02-28
+    -o data/processed/cmems/SCS_cmems_no3_po4_si_2021-02.nc --time 2021-02-01 2021-02-28
 
 # 4. 校验
-python scripts/check_cmems_product.py data/processed/SCS_cmems_no3_po4_si_2021-02.nc `
+python scripts/check_cmems_product.py data/processed/cmems/SCS_cmems_no3_po4_si_2021-02.nc `
     --raw data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
 ```
 
@@ -404,7 +447,7 @@ D:\python\conda\envs\scs\Scripts\copernicusmarine.exe login --check-credentials-
 
 | 事项 | 现状 |
 |---|---|
-| **ROMS 产物没有底层深度** | 第 15 层只有 `-99999` 标记；真实底层深度 = 原始文件的 `h`（Vtransform=2 下 z(σ=−1) = −h）。CMEMS 产物自带 `bottom_depth`，两侧不对称 |
+| **`bottom_depth` 的口径** | ROMS 写的是海底面 `h`（陆地 NaN），CMEMS 写的是最深层**中心**深度。ROMS 第 15 层的值位于 z(s_rho_min) ≈ −0.93·h，比 `h` 浅一点；严格位置对比请用 z，而不是 `h` |
 | 缺失值 | ROMS 存 `1e37`、CMEMS 存 NaN，但都带 `_FillValue`；**用 xarray 读都是 NaN**，直接用 netCDF4 要自己 mask |
 | pH 时间分辨率 | 只有月均产品；其他变量是日均，合流对比时要约定处理方式 |
 | 时间轴 | 两侧都已是真实日期，`days since` 单位，xarray 自动解码 |
