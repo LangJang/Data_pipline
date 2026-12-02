@@ -7,6 +7,36 @@
 
 ---
 
+## 0. 实现状态（2026-12-02 已落地）
+
+决策 D1–D6 按建议执行；**D7 改为保留末尾多出的一列**（882 列），用线性外推填充，不缩网格。
+
+| 改动 | 内容 |
+|---|---|
+| 新增 `cmems/layers.py` | `vertical_layers()` / `interpolate_level()` / `find_bottom()`，纯函数 |
+| 重写 `cmems/regrid.py` | 一次遍历产 15 层 + `bottom_depth`；删除 step2/step3；带 zlib 直接写盘 |
+| 改写 `cmems/bottom.py` | 只剩"从 15 层产物导出旧格式 2D 文件"的薄封装 |
+| 新增 `scripts/check_cmems_product.py` | 结构/时间轴/数值重算/浅水规则逐项检查 |
+| 新增 `tests/test_cmems_layers.py` | 8 项分层单元测试 |
+| `constants.py` | 新增 `BOTTOM_FLAG` 与 `CMEMS_DEPTH_VALUES` |
+
+实测（2021-02 三个文件）：
+
+| 输入 | 变量 | 时间步 | 耗时 | 产物 |
+|---|---|---:|---:|---:|
+| `SCS_BGC_no3_po4_si_2021-02.nc` | no3, po4, si | 28 | 2.2 min | 798 MB |
+| `SCS_BGC_DO_CHL_2021-02.nc` | o2, chl | 28 | 1.1 min | 497 MB |
+| `SCS_BGC_PH_2021-02.nc` | ph | 1 | 2.4 s | 7 MB |
+
+校验结果：**9–11 项全 PASS**。与原始文件独立重算的最大绝对误差 0 ~ 7e-10；
+`bottom_depth < 400 m` 的格点其 400 m 层 NaN 比例 100%；时间轴 `2021-02-01 … 2021-02-28`、
+步长恒为 24 h（旧版会落到 2019 年）。
+
+---
+
+
+---
+
 ## 1. 为什么原来非要额外写底部脚本
 
 不是实现偷懒，是**数据结构上缺一个层位**：

@@ -91,13 +91,13 @@ scs-pipeline roms-depth --dry-run
 scs-pipeline roms-depth -i E:\ROMS\daily\2021 -o D:\ROMS\depth
 ```
 
-### `cmems-regrid` — CMEMS 插值到 0.05° × 14 层并压缩
+### `cmems-regrid` — CMEMS 分层到 14 个标准深度 + 底层
 
 | 项 | 说明 |
 |---|---|
 | 输入 | 默认 `<cmems.raw_dir>/<cmems.download.output_filename>` |
-| 输出 | `data/processed/SCS_cmems_no3_po4_si.nc`（float32 + zlib 5） |
-| 内部 | 三步：时空插值 → 时间坐标修复 → 精度压缩，中间文件自动删 |
+| 输出 | 15 层产品：`depth = [0,20,…,400,-99999]`，外加 2D `bottom_depth` |
+| 内部 | 一次遍历同时算 14 个固定层和底层；带 zlib 压缩直接写盘 |
 
 ```bash
 scs-pipeline cmems-regrid                      # 用配置里的默认路径/时间
@@ -105,21 +105,20 @@ scs-pipeline cmems-regrid --dry-run            # 只打印参数
 scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_2023.nc -o data/processed/x.nc
 scs-pipeline cmems-regrid --time 2023-01-01 2023-06-30
 scs-pipeline cmems-regrid --resolution 0.1 --complevel 4
-scs-pipeline cmems-regrid --keep-temp          # 保留中间文件排查问题
+scs-pipeline cmems-regrid --legacy-bottom data/processed/SCS_bottom.nc   # 额外导出旧格式
 ```
 
-### `cmems-bottom` — 提取每个格点的最深有效层
+第 15 层（索引 14）就是每个格点的最深有效层，深度坐标记为 `-99999`，与 ROMS 产物一致；
+坡底真实深度写在 `bottom_depth(latitude, longitude)` 里。
 
-| 项 | 说明 |
-|---|---|
-| 输入 | `cmems.datasets` 里列出的文件（都在 `data/raw/cmems/`） |
-| 输出 | `data/processed/SCS_bottom_cmems.nc`，无 depth 维，变量名 `{var}_bottom` |
+### `cmems-bottom` — 从 15 层产物导出旧格式 2D 底层文件
 
 ```bash
-scs-pipeline cmems-bottom
-scs-pipeline cmems-bottom --time 2023-01-01 2023-12-31
-scs-pipeline cmems-bottom -o data/processed/SCS_bottom_cmems.nc
+scs-pipeline cmems-bottom data/processed/SCS_cmems_no3_po4_si_2021-02.nc
+scs-pipeline cmems-bottom <产品> -o data/processed/SCS_bottom_2021-02.nc
 ```
+
+只有在还在读 `{var}_bottom` 的旧 notebook 里才需要；新代码直接用 15 层产物的最后一层。
 
 ### `download` / `probe` — 需要 `copernicusmarine`
 

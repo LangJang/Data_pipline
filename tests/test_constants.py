@@ -27,6 +27,17 @@ def test_roms_grid_layout():
     np.testing.assert_allclose(values[:-1], C.STANDARD_DEPTHS)
 
 
+def test_missing_value_conventions_are_declared():
+    """两类产物用不同的缺失标记，但都必须带 _FillValue，xarray 读进来都是 NaN。"""
+    assert np.isclose(float(C.ROMS_FILL_VALUE), 1.0e37, rtol=1e-6)
+    assert float(C.BOTTOM_FLAG) == -99999.0
+    assert np.isnan(C.CMEMS_FILL)
+    # CMEMS 产物深度坐标 = 14 个标准层 + 底层标记
+    assert C.CMEMS_DEPTH_VALUES.size == 15
+    assert float(C.CMEMS_DEPTH_VALUES[-1]) == -99999.0
+    assert np.allclose(C.CMEMS_DEPTH_VALUES[:-1], C.STANDARD_DEPTHS)
+
+
 def test_constants_match_the_yaml_config():
     """configs/default.yaml must not drift from constants.py."""
     from scs_pipeline.settings import load_settings

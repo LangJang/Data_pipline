@@ -29,13 +29,19 @@ STANDARD_DEPTHS = np.array(
 #: The 13 interpolated ROMS depths (everything except the 0 m surface level).
 ROMS_INTERP_DEPTHS = STANDARD_DEPTHS[1:].copy()
 
-#: Depth-coordinate value used to flag the ROMS bottom sigma layer.
-ROMS_BOTTOM_FLAG = np.float32(-99999.0)
+#: Depth-coordinate value used to flag the bottom layer (ROMS and CMEMS alike).
+BOTTOM_FLAG = np.float32(-99999.0)
+
+#: 兼容旧名（仅 ROMS 侧使用）
+ROMS_BOTTOM_FLAG = BOTTOM_FLAG
 
 #: ROMS output depth coordinate: surface (0 m) + 13 interpolated + bottom.
 ROMS_DEPTH_VALUES = np.concatenate(
-    ([np.float32(0.0)], ROMS_INTERP_DEPTHS, [ROMS_BOTTOM_FLAG])
+    ([np.float32(0.0)], ROMS_INTERP_DEPTHS, [BOTTOM_FLAG])
 )
+
+#: CMEMS 输出深度坐标：14 个标准层 + 底层
+CMEMS_DEPTH_VALUES = np.concatenate((STANDARD_DEPTHS, [BOTTOM_FLAG]))
 
 #: Number of vertical levels in a ROMS product (15, not 16).
 N_ROMS_LEVELS = int(ROMS_DEPTH_VALUES.size)
