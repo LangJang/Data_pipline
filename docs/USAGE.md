@@ -1,222 +1,412 @@
 # 使用手册 | Usage
 
-日常只需要记住四件事：**激活环境 → 把数据放进 `data/raw/` → 跑 `scs-pipeline <命令>` → 去 `data/processed/` 取结果**。
+本文件是这条管线的完整操作说明：怎么装、每个命令干什么、产物长什么样、出了问题怎么查。
 
 ---
 
-## 1. 准备
-
-```bash
-conda activate scs          # 环境已建好；没有则 conda create -n scs --clone base
-scs-pipeline --help         # 确认命令列表
-```
-
-### 为什么 `scs-pipeline` 会提示“找不到命令”
-
-`scs-pipeline` 不是 Python 自带的命令，而是 `pip install -e .` 在 **scs 环境**里生成的启动器
-（实际文件是 `D:\python\conda\envs\scs\Scripts\scs-pipeline.exe`）。**只有激活了这个环境，
-它才在 PATH 上**；在 base 环境或没激活任何环境时，系统自然找不到它。
-
-三种确保能跑的方式，任选其一：
+## 0. 三分钟上手
 
 ```powershell
-# A. 先激活（推荐，之后就能一直用短命令）
-conda activate scs
-scs-pipeline roms-depth --dry-run
+conda activate scs                                  # 激活环境（没建过见 §1）
+cd D:\python\SCS_\Data_pipline
 
-# B. 不激活，让 conda 代跑
-conda run -n scs scs-pipeline roms-depth --dry-run
+scs-pipeline --version                              # 确认可用 → 0.1.0
+scs-pipeline --help                                 # 看命令列表
 
-# C. 不激活，用解释器全路径（最保险，任何 shell、任何目录都能用）
-D:\python\conda\envs\scs\python.exe -m scs_pipeline roms-depth --dry-run
+scs-pipeline roms-depth --dry-run                   # 先看会处理哪些 ROMS 文件
+scs-pipeline roms-depth                             # 真正处理
 ```
 
-如果连 `conda activate` 都报错，先初始化一次：`conda init powershell`（cmd 用 `conda init cmd.exe`），
-然后重开终端。
-
-### 激活后仍然“找不到命令”？先看执行策略
-
-Windows 上 `conda activate` 依赖 `Conda.psm1`；如果 PowerShell 的执行策略是默认的 `Restricted`，
-这个模块加载会被拒绝，**激活会静默失败**——不报错，但 PATH 没变，`scs-pipeline` 自然找不到。
-判断方法（激活后执行）：
-
-```powershell
-$env:CONDA_DEFAULT_ENV      # 应为 scs；为空说明激活没生效
-Get-ExecutionPolicy -List   # 全部 Undefined/Restricted 就是这个问题
-```
-
-一次性修好（不需要管理员权限，可随时用 `Set-ExecutionPolicy -Scope CurrentUser Undefined` 还原）：
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
-
-重开终端 → `conda activate scs`（提示符出现 `(scs)`）→ `scs-pipeline --help` 就正常了。
-
-不想改策略的话，用上面 B 或 C 两种方式即可，完全不需要激活。
-
-**数据放哪里**（路径相对项目根，和你在哪个目录执行无关）：
-
-```
-data/raw/roms/      ROMS 日均文件   roms_avg_YYYYMMDDZ12.nc
-data/raw/cmems/     CMEMS 原始文件  SCS_BGC_*.nc
-data/processed/     所有产物
-data/interim/       中间文件（默认会自动删除）
-```
+产物在 `data/processed/`。存疑时先跑 `--dry-run`，它只打印参数、不动数据。
 
 ---
 
-## 2. 三条主命令
+## 1. 环境与安装
 
-### `roms-depth` — ROMS sigma 坐标 → 15 层深度
+### 1.1 环境在哪
 
-| 项 | 说明 |
-|---|---|
-| 输入 | `data/raw/roms/` 下所有匹配 `roms_avg_*Z12.nc` 的文件 |
-| 输出 | `data/processed/roms/同名文件`，含 temp/salt/u/v/w，`depth` 维 15 层 |
-| 耗时 | 单个 4.1 GB 文件约 **4–7 分钟**，产物 **1.35 GB** |
-| 重跑 | 已存在的产物默认 **跳过**，要重算加 `--overwrite` |
-
-```bash
-# 处理目录里全部文件
-scs-pipeline roms-depth
-
-# 只处理某几天
-scs-pipeline roms-depth --start-date 20210201 --end-date 20210205
-
-# 先看会处理哪些文件，不动数据
-scs-pipeline roms-depth --dry-run
-
-# 自定义目录
-scs-pipeline roms-depth -i E:\ROMS\daily\2021 -o D:\ROMS\depth
+```
+D:\python\conda\envs\scs\python.exe
 ```
 
-### `cmems-regrid` — CMEMS 分层到 14 个标准深度 + 底层
+没有的话：
 
-| 项 | 说明 |
-|---|---|
-| 输入 | 默认 `<cmems.raw_dir>/<cmems.download.output_filename>` |
-| 输出 | 15 层产品：`depth = [0,20,…,400,-99999]`，外加 2D `bottom_depth` |
-| 内部 | 一次遍历同时算 14 个固定层和底层；带 zlib 压缩直接写盘 |
-
-```bash
-scs-pipeline cmems-regrid                      # 用配置里的默认路径/时间
-scs-pipeline cmems-regrid --dry-run            # 只打印参数
-scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_2023.nc -o data/processed/x.nc
-scs-pipeline cmems-regrid --time 2023-01-01 2023-06-30
-scs-pipeline cmems-regrid --resolution 0.1 --complevel 4
-scs-pipeline cmems-regrid --legacy-bottom data/processed/SCS_bottom.nc   # 额外导出旧格式
+```powershell
+conda create -n scs --clone base
+D:\python\conda\envs\scs\python.exe -m pip install scipy pyyaml pytest
+D:\python\conda\envs\scs\python.exe -m pip install -e "D:\python\SCS_\Data_pipline"
 ```
 
-第 15 层（索引 14）就是每个格点的最深有效层，深度坐标记为 `-99999`，与 ROMS 产物一致；
-坡底真实深度写在 `bottom_depth(latitude, longitude)` 里。
+### 1.2 三种调用方式（任一即可）
 
-### `cmems-bottom` — 从 15 层产物导出旧格式 2D 底层文件
-
-```bash
-scs-pipeline cmems-bottom data/processed/SCS_cmems_no3_po4_si_2021-02.nc
-scs-pipeline cmems-bottom <产品> -o data/processed/SCS_bottom_2021-02.nc
-```
-
-只有在还在读 `{var}_bottom` 的旧 notebook 里才需要；新代码直接用 15 层产物的最后一层。
-
-### `download` / `probe` — 需要 `copernicusmarine`
-
-```bash
-scs-pipeline download --dry                    # 只预览参数
-scs-pipeline download                          # 按 configs/default.yaml 下载
-scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 看数据集有哪些变量
-```
-
-未安装时先 `pip install -e ".[download]"`。
-
-### 下载前须知的变量分布
-
-同一个 BGC 再分析产品里，变量按时间分辨率分在不同数据集：
-
-| 数据集 | 分辨率 | 变量 |
+| 方式 | 命令 | 前提 |
 |---|---|---|
-| `cmems_mod_glo_bgc_my_0.25deg_P1D-m` | 日 | chl, no3, nppv, o2, po4, si |
-| `cmems_mod_glo_bgc_my_0.25deg_P1M-m` | 月 | chl, fe, no3, nppv, o2, **ph**, phyc, po4, si, spco2 |
+| A | `conda activate scs` 然后 `scs-pipeline ...` | 需要终端里出现 `(scs)` |
+| B | `conda run -n scs scs-pipeline ...` | 不需要激活 |
+| C | `D:\python\conda\envs\scs\python.exe -m scs_pipeline ...` | 不需要激活，最保险 |
 
-**`ph` 只有月平均产品提供**，日平均里没有。所以 `SCS_BGC_PH_*.nc` 必然是月分辨率，
-下载时要用 `--dataset-id cmems_mod_glo_bgc_my_0.25deg_P1M-m`。
+`scs-pipeline` 不是 Python 自带命令，而是 `pip install -e .` 生成在
+`D:\python\conda\envs\scs\Scripts\` 里的启动器，**只有激活环境后才在 PATH 上**。
+如果激活了仍然“找不到命令”，见 §8.1。
 
+### 1.3 自检
+
+```powershell
+scs-pipeline --version        # scs-pipeline 0.1.0
+pytest -q                     # 31 passed
+```
 
 ---
 
-## 3. 看结果
+## 2. 目录与文件
 
-```bash
-# 文件结构（维度、变量、坐标）
-scs-pipeline inspect data/processed/roms/roms_avg_20210201Z12.nc
+```
+data/raw/roms/        ROMS 日均文件，命名 roms_avg_YYYYMMDDZ12.nc
+data/raw/cmems/       CMEMS 原始文件
+data/interim/         中间文件（当前流程不再需要）
+data/processed/       所有产物
+```
 
-# CMEMS 原始文件：更详细的表头 + 表层统计（只读表头，很快）
-python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
+路径一律相对**项目根**（有 `pyproject.toml` 的目录），跟你在哪个目录执行无关。
+`data/` 已被 git 忽略。
 
-# 交互式三合一预览（需要 cartopy 海岸线，首次运行会联网下载！）
-scs-pipeline preview data/processed/SCS_cmems_no3_po4_si.nc --var no3 --plot
+---
 
-# ROMS 产物：静态四面板预览（纯 matplotlib，不联网）★推荐
-python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+## 3. 命令参考
 
-# ROMS 产物：正确性检查（结构/坐标/层序/独立重算/填充）
+所有命令都支持 `--help`。通用规则：
+
+- `--dry-run`（`download` 用 `--dry`）：只打印，不动数据；
+- 全局 `--config` **必须写在命令前面**：`scs-pipeline --config configs/x.yaml cmems-regrid`；
+- 退出码 0 = 成功，1 = 有检查失败或输入缺失，2 = 命令/配置错误。
+
+### 3.1 `download` — 下载 CMEMS 子集
+
+| 项 | 说明 |
+|---|---|
+| 输入 | 网络 + `configs/default.yaml` 的 `cmems.download` 段 |
+| 输出 | `data/raw/cmems/<output_filename>` |
+| 需要 | `pip install -e ".[download]"` + 一次 `copernicusmarine login` |
+
+| 参数 | 作用 |
+|---|---|
+| `--dataset-id` | 数据集 ID（默认取配置） |
+| `--variables ...` | 变量列表，如 `no3 po4 si` |
+| `--time START END` | 时间范围 |
+| `--lon MIN MAX` / `--lat MIN MAX` | 空间范围 |
+| `-o PATH` | 输出文件名 |
+| `--dry` | 只打印参数 |
+
+```powershell
+scs-pipeline download --dry                    # 预览
+scs-pipeline download                          # 按配置下载
+scs-pipeline --config configs/2021-02.yaml download
+```
+
+> **变量分布**：日产品 `cmems_mod_glo_bgc_my_0.25deg_P1D-m` 只有 chl/no3/nppv/o2/po4/si；
+> `ph` **只有月产品** `..._P1M-m` 才有。所以要单独下载一次：
+> ```powershell
+> scs-pipeline download --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1M-m `
+>     --variables ph --time 2021-02-01 2021-02-28 -o data/raw/cmems/SCS_BGC_PH_2021-02.nc
+> ```
+
+### 3.2 `cmems-regrid` — CMEMS 分层（14 标准层 + 底层）
+
+| 项 | 说明 |
+|---|---|
+| 输入 | 一个 CMEMS 原始文件（`(time, depth, lat, lon)` 四维变量） |
+| 输出 | 15 层产品 + `bottom_depth`，带 zlib 压缩 |
+| 耗时 | 28 天 × 3 变量约 **2.2 分钟**，产物约 800 MB |
+
+| 参数 | 默认 | 作用 |
+|---|---|---|
+| `-i/--input` | 配置里的原始文件 | 输入路径 |
+| `-o/--output` | `data/processed/SCS_cmems_no3_po4_si.nc` | 输出路径 |
+| `--time START END` | `cmems.time_range` | 时间范围 |
+| `--resolution` | `grid.resolution`(0.05) | 目标水平分辨率 |
+| `--complevel` | 5 | zlib 级别 1–9 |
+| `--depth-min` / `--depth-max` | 0 / 400 | 只保留该范围内的标准层 |
+| `--legacy-bottom PATH` | 无 | 额外导出旧格式 2D 底层文件 |
+| `--dry-run` | 关 | 只打印 |
+
+```powershell
+scs-pipeline cmems-regrid --dry-run
+scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc `
+    -o data/processed/SCS_cmems_no3_po4_si_2021-02.nc --time 2021-02-01 2021-02-28
+scs-pipeline cmems-regrid -i <原始> -o <产物> --depth-max 200      # 只要 0–200 m
+```
+
+### 3.3 `cmems-bottom` — 从 15 层产物导出旧格式 2D 文件
+
+底层**已经**在 15 层产物的第 15 层里，这个命令只是给还在读 `{var}_bottom` 的旧 notebook 用。
+
+```powershell
+scs-pipeline cmems-bottom data/processed/SCS_cmems_no3_po4_si_2021-02.nc
+scs-pipeline cmems-bottom <产物> -o data/processed/SCS_bottom_2021-02.nc
+```
+
+| 参数 | 说明 |
+|---|---|
+| `product` | 15 层产物路径（位置参数） |
+| `-o` | 输出，默认同目录 `<名字>_bottom.nc` |
+| `--complevel` | zlib 级别 |
+
+### 3.4 `roms-depth` — ROMS sigma 坐标 → 15 层深度
+
+| 项 | 说明 |
+|---|---|
+| 输入 | 目录下所有 `roms_avg_*Z12.nc`（每个 4.1 GB） |
+| 输出 | `data/processed/roms/同名文件`，约 1.35 GB |
+| 耗时 | 单个文件 **4–7 分钟**，峰值内存约 4.6 GB |
+| 重跑 | 已存在的产物默认**跳过** |
+
+| 参数 | 默认 | 作用 |
+|---|---|---|
+| `-i/--input-dir` | `roms.raw_dir` | 输入目录 |
+| `-o/--output-dir` | `roms.out_dir` | 输出目录 |
+| `-p/--pattern` | `roms_avg_*Z12.nc` | 文件匹配式 |
+| `--start-date` / `--end-date` | 全部 | `YYYYMMDD` 日期过滤 |
+| `--dry-run/-n` | 关 | 只列出文件 |
+| `--overwrite` | 关 | 覆盖已有产物 |
+
+```powershell
+scs-pipeline roms-depth --dry-run
+scs-pipeline roms-depth
+scs-pipeline roms-depth --start-date 20210201 --end-date 20210205
+scs-pipeline roms-depth --overwrite --start-date 20210201 --end-date 20210201
+```
+
+### 3.5 `preview` — 交互式三合一预览
+
+给单个文件出「地图 + 时间序列 + 垂向剖面」三联图。**首次运行会联网**下载 cartopy 海岸线，
+网络差时像卡死；纯离线请用 §5.3 的静态预览脚本。
+
+```powershell
+scs-pipeline preview data/processed/SCS_cmems_PH_2021-02.nc --var ph --plot
+scs-pipeline preview <文件> --var chl --time 0 --depth 3 --plot
+```
+
+### 3.6 `inspect` / `probe` — 探查
+
+```powershell
+scs-pipeline inspect data/raw/cmems/SCS_BGC_PH_2021-02.nc   # 打印结构
+scs-pipeline inspect                                         # 用配置里的默认输入
+scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 联网看变量
+```
+
+---
+
+## 4. 产物结构
+
+### 4.1 两种产物对照
+
+| | ROMS | CMEMS |
+|---|---|---|
+| 深度维 | 15 | 15 |
+| 固定层 | `0, 20, …, 400` | 同左 |
+| 第 15 层 | 最深 sigma 层（值） | 每格点最深有效层（值） |
+| 深度坐标第 15 个值 | `-99999`（标记） | `-99999`（标记） |
+| **底层真实深度** | **产物里没有**（需回原始文件的 `h`） | `bottom_depth(lat, lon)` 变量 |
+| 缺失值 | `1e37`（带 `_FillValue`，xarray 读进来是 NaN） | NaN |
+| 水平网格 | 1668×2340 曲线网格 | 0.05° 规则网格，611×882 |
+| 时间分辨率 | 1 天/文件 | 日（pH 为月） |
+
+> ROMS 产物缺 `bottom_depth` 是目前已知的不对称，见 §9。
+
+### 4.2 字段清单
+
+**ROMS 产物**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w (15, eta, xi)`、
+`lon_rho/lat_rho/lon_u/lat_u/lon_v/lat_v`、`mask_rho/mask_u/mask_v`。
+
+**CMEMS 产物**：`depth(15)`、`time`、`latitude(611)`、`longitude(882)`、
+`{var}(time, depth, lat, lon)`、`bottom_depth(lat, lon)`。
+
+### 4.3 用 xarray 读
+
+```python
+import xarray as xr
+
+ds = xr.open_dataset("data/processed/SCS_cmems_no3_po4_si_2021-02.nc")
+
+ds.no3.isel(time=0, depth=0)        # 表层
+ds.no3.isel(time=0).sel(depth=200)  # 200 m
+ds.no3.isel(time=0, depth=-1)       # 底层（值）
+ds.bottom_depth                     # 底层真实深度
+ds.no3.isel(time=0, longitude=440, latitude=300).plot()   # 一根剖面
+```
+
+判断"底层"统一用 `depth == -99999`，两类产物规则相同。ROMS 的缺失值虽以 `1e37` 存储，
+但带 `_FillValue`，xarray 读取时自动变成 NaN，两者写法一致。
+
+---
+
+## 5. 校验与预览脚本
+
+### 5.1 `scripts/check_roms_product.py`
+
+```powershell
 python scripts/check_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
 ```
 
-`check_roms_product.py` 任何一项 FAIL 时退出码为 1，适合放进批处理里当闸门。
-`preview_roms_product.py` 会在产物旁生成 `<产物名>_preview.png`。
+检查结构、坐标一致性、**层序方向**（最容易错）、抽样窗口的独立重算（容差 5e-3）、填充覆盖。
+任何 FAIL 退出码为 1。
+
+### 5.2 `scripts/check_cmems_product.py`
+
+```powershell
+python scripts/check_cmems_product.py data/processed/SCS_cmems_no3_po4_si_2021-02.nc `
+    --raw data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
+```
+
+检查结构、时间轴、与原始文件的独立重算（容差 1e-4）、浅水区超出海底必须为 NaN。
+
+### 5.3 `scripts/preview_roms_product.py`
+
+```powershell
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+```
+
+纯 matplotlib，不联网，输出同目录 `<名字>_preview.png`
+（表层 / 200 m / 400 m 分布 + 中心点剖面 + 底层值标注）。
+
+### 5.4 `scripts/inspect_cmems_file.py`
+
+```powershell
+python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_PH_2021-02.nc
+```
+
+只读表头和一层切片，秒级给出维度、坐标范围、变量单位、表层统计。新下载的文件先过一遍这个。
 
 ---
 
-## 4. 配置
+## 6. 常见工作流
 
-所有默认值在 `configs/default.yaml`（路径、14 个标准深度、分辨率、压缩级别、数据集清单、
-默认时间范围）。**本机专属路径**写进 `configs/local.yaml`，它会覆盖默认值：
+### 6.1 处理新的一天 ROMS
 
-```bash
-copy configs\local.example.yaml configs\local.yaml
+```powershell
+# 1. 文件放进 data/raw/roms/roms_avg_YYYYMMDDZ12.nc
+scs-pipeline roms-depth --dry-run                       # 确认它被识别
+scs-pipeline roms-depth --start-date 20210206 --end-date 20210206
+
+# 2. 校验 + 出图
+python scripts/check_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
 ```
 
+### 6.2 处理新的一个月 CMEMS
+
+```powershell
+# 1. 改 configs/2021-02.yaml 里的时间与文件名（或新建一份算例配置）
+scs-pipeline --config configs/2021-02.yaml download --dry
+scs-pipeline --config configs/2021-02.yaml download
+
+# 2. 先看结构
+python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
+
+# 3. 分层
+scs-pipeline cmems-regrid -i data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc `
+    -o data/processed/SCS_cmems_no3_po4_si_2021-02.nc --time 2021-02-01 2021-02-28
+
+# 4. 校验
+python scripts/check_cmems_product.py data/processed/SCS_cmems_no3_po4_si_2021-02.nc `
+    --raw data/raw/cmems/SCS_BGC_no3_po4_si_2021-02.nc
+```
+
+### 6.3 重跑
+
+| 命令 | 已有产物时 | 强制重算 |
+|---|---|---|
+| `roms-depth` | 跳过 | `--overwrite` |
+| `cmems-regrid` | 直接覆盖 | 默认就是覆盖 |
+| `cmems-bottom` | 直接覆盖 | 默认就是覆盖 |
+
+---
+
+## 7. 配置
+
+三个层级的叠加顺序（后者覆盖前者）：
+
+```
+configs/default.yaml  →  --config 指定的文件  →  configs/local.yaml
+```
+
+- `default.yaml`：全部默认值，进版本库；
+- `--config`：算例配置，只写差异（如 `configs/2021-02.yaml`）；
+- `local.yaml`：本机路径，git 忽略，优先级最高（从 `local.example.yaml` 复制）。
+
+常改的几项：
+
 ```yaml
-# configs/local.yaml 示例
+grid:
+  resolution: 0.05            # 目标水平分辨率
+cmems:
+  time_range: ["2021-02-01", "2021-02-28"]
+  download:
+    variables: [no3, po4, si]
+    output_filename: SCS_BGC_no3_po4_si_2021-02.nc
 roms:
   raw_dir: E:/ROMS/daily/2021
   out_dir: D:/ROMS/depth
 ```
 
-临时换一份配置：
-
-```bash
-scs-pipeline --config configs/my_case.yaml roms-depth
-```
-（`--config` 必须写在命令**前面**。）
-
 ---
 
-## 5. 常见情况
+## 8. 排错
 
-| 情况 | 做法 |
+### 8.1 激活了还是"找不到 scs-pipeline"
+
+两个独立原因，依次排查：
+
+```powershell
+$env:CONDA_DEFAULT_ENV      # 应该是 scs；为空说明激活没生效
+Get-ExecutionPolicy -List   # CurrentUser 应为 RemoteSigned
+```
+
+- 执行策略受限时 `conda activate` 会**静默失败**（不报错，但 PATH 不变）：
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`，然后**重开终端**；
+- 策略和提示符都正常但命令仍找不到，直接用 §1.2 的 B / C 方式。
+
+### 8.2 长任务没有任何输出
+
+不要用 `2>&1 | Tee-Object`，PowerShell 会把子进程卡住。用重定向：
+
+```powershell
+scs-pipeline roms-depth *> run.log
+python -u -m scs_pipeline roms-depth *> run.log
+```
+
+### 8.3 `preview` 卡住
+
+它在联网下载 cartopy 海岸线数据。改用 `scripts/preview_roms_product.py`（不联网）。
+
+### 8.4 下载报"未找到凭据"
+
+只需要一次：
+
+```powershell
+D:\python\conda\envs\scs\Scripts\copernicusmarine.exe login
+D:\python\conda\envs\scs\Scripts\copernicusmarine.exe login --check-credentials-valid
+```
+
+或者设 `CM_USERNAME` / `CM_PASSWORD` 环境变量。
+
+### 8.5 退出码含义
+
+| 码 | 含义 |
 |---|---|
-| 想重算已有产物 | 加 `--overwrite`（`roms-depth`） |
-| 处理到一半中断 | 直接重跑，已完成的会被跳过 |
-| 换了机器/目录 | 改 `configs/local.yaml`，或设 `SCS_PIPELINE_ROOT` |
-| 长任务看不到输出 | 别用 `2>&1 \| Tee-Object`，用 `python -u ... *> run.log` |
-| `preview` 卡住 | 它在联网下载 cartopy 海岸线；改用 `scripts/preview_roms_product.py` |
-| 跑测试 | `pytest`（或 `python tests/run.py`） |
+| 0 | 成功 |
+| 1 | 检查脚本有 FAIL / 输入文件缺失 / 没有匹配文件 |
+| 2 | 未知命令、配置文件缺失或校验不通过 |
 
 ---
 
-## 6. 一次典型的一天
+## 9. 已知约定与限制
 
-```bash
-conda activate scs
-
-# 1. 新的一天 ROMS 文件放进 data/raw/roms/
-scs-pipeline roms-depth --dry-run                 # 确认会处理它
-scs-pipeline roms-depth --start-date 20210206 --end-date 20210206
-
-# 2. 检查 + 出图
-python scripts/check_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
-python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
-```
+| 事项 | 现状 |
+|---|---|
+| **ROMS 产物没有底层深度** | 第 15 层只有 `-99999` 标记；真实底层深度 = 原始文件的 `h`（Vtransform=2 下 z(σ=−1) = −h）。CMEMS 产物自带 `bottom_depth`，两侧不对称 |
+| 缺失值 | ROMS 存 `1e37`、CMEMS 存 NaN，但都带 `_FillValue`；**用 xarray 读都是 NaN**，直接用 netCDF4 要自己 mask |
+| pH 时间分辨率 | 只有月均产品；其他变量是日均，合流对比时要约定处理方式 |
+| 时间轴 | 两侧都已是真实日期，`days since` 单位，xarray 自动解码 |
+| 底层水平插值 | 双线性；陡坡附近会混合相邻格点，可用 `bottom_depth` 做坡度掩码 |
+| 目标网格末端 | 经度方向多出 0.05°（882 列，源最大 134.0），该列由线性外推填充 |
