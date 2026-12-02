@@ -102,6 +102,35 @@ def run_cmems(settings, *, input_path=None, output_path=None, time_range=None,
             "shape": (nlat, nlon)}
 
 
+def run_cmems_all(settings, *, time_range=None, dry_run=False):
+    """把 ``cmems.datasets`` 里列出的每个原始文件都处理一遍。
+
+    产物名由输入名推导：``SCS_BGC_xxx.nc`` → ``SCS_cmems_xxx.nc``。
+    """
+    raw_dir = settings.path("cmems.raw_dir")
+    processed_dir = settings.path("cmems.processed_dir")
+    datasets = settings.get_in("cmems.datasets") or {}
+
+    results = []
+    for name in datasets:
+        src = raw_dir / name
+        if not src.is_file():
+            print(f"  [WARN] 跳过不存在的输入: {src}")
+            continue
+        out_name = ("SCS_cmems_" + name[len("SCS_BGC_"):]
+                    if name.startswith("SCS_BGC_") else f"SCS_cmems_{name}")
+        results.append(run_cmems(
+            settings,
+            input_path=src,
+            output_path=processed_dir / out_name,
+            time_range=time_range,
+            dry_run=dry_run,
+        ))
+    if not results:
+        print("  [ERROR] cmems.datasets 里没有找到任何可用输入")
+    return results
+
+
 def run_legacy_bottom(product, output=None):
     """从 15 层产物导出旧格式 2D 底层文件。"""
     product = Path(product)
@@ -145,6 +174,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--end-date", default=None, help="ROMS 结束 YYYYMMDD")
     parser.add_argument("--cmems-input", default=None, help="CMEMS 原始文件")
     parser.add_argument("--cmems-output", default=None, help="CMEMS 产物路径")
+    parser.add_argument("--cmems-all", action="store_true",
+                        help="处理 cmems.datasets 里列出的全部原始文件")
     parser.add_argument("--cmems-time", nargs=2, default=None, metavar=("START", "END"),
                         help="CMEMS 时间范围")
     parser.add_argument("--checks", nargs="*", default=None,
@@ -176,10 +207,15 @@ def main(argv=None) -> int:
         failed += stats["failed"]
 
     if "cmems" in stages:
-        result = run_cmems(settings, input_path=args.cmems_input,
-                           output_path=args.cmems_output,
-                           time_range=args.cmems_time, dry_run=args.dry_run)
-        cmems_output = result["output"]
+        if args.cmems_all:
+            results = run_cmems_all(settings, time_range=args.cmems_time,
+                                    dry_run=args.dry_run)
+            cmems_output = results[-1]["output"] if results else None
+        else:
+            result = run_cmems(settings, input_path=args.cmems_input,
+                               output_path=args.cmems_output,
+                               time_range=args.cmems_time, dry_run=args.dry_run)
+            cmems_output = result["output"]
 
     if "legacy-bottom" in stages:
         if not cmems_output:

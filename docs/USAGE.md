@@ -204,7 +204,7 @@ scs-pipeline probe --dataset-id cmems_mod_glo_bgc_my_0.25deg_P1D-m   # 联网看
 ```powershell
 python scripts/run_pipeline.py                                   # ROMS + CMEMS
 python scripts/run_pipeline.py --stages roms --dry-run
-python scripts/run_pipeline.py --stages cmems --config configs/2021-02.yaml
+python scripts/run_pipeline.py --stages cmems --config configs/2021-02.yaml --cmems-all
 python scripts/run_pipeline.py --stages roms --start-date 20210201 --end-date 20210205
 python scripts/run_pipeline.py --stages check --checks data/processed/cmems/SCS_cmems_PH_2021-02.nc
 ```
@@ -216,7 +216,8 @@ python scripts/run_pipeline.py --stages check --checks data/processed/cmems/SCS_
 | `--dry-run` | 只打印，不动数据 |
 | `--overwrite` | ROMS 覆盖已有产物 |
 | `--start-date` / `--end-date` | ROMS 日期过滤 `YYYYMMDD` |
-| `--cmems-input` / `--cmems-output` / `--cmems-time` | CMEMS 输入、输出、时间范围 |
+| `--cmems-all` | 把 `cmems.datasets` 里列的输入全部处理一遍，产物名自动由 `SCS_BGC_x.nc` → `SCS_cmems_x.nc` |
+| `--cmems-input` / `--cmems-output` / `--cmems-time` | 单个 CMEMS 文件的输入、输出、时间范围 |
 | `--checks` | check 阶段要检查的产物路径（可多个） |
 
 也可以在别的脚本里 import 里面的函数：
