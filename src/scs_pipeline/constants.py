@@ -4,12 +4,13 @@ This module is the single source of truth for the depth grids, grid resolution,
 compression settings and missing-value sentinels. Nothing else in the package
 should redefine them -- import from here.
 
-Depth conventions (see docs/ROMS_processing.md / docs/CMEMS_processing.md):
+Depth conventions (see docs/architecture.md):
 
 * CMEMS products carry the 14 :data:`STANDARD_DEPTHS` levels (0-400 m).
 * ROMS products carry the same 14 fixed levels **plus** one bottom level, i.e.
-  15 levels in total. Index 14 is the ROMS-only bottom layer and its depth
-  coordinate is the :data:`ROMS_BOTTOM_FLAG` sentinel.
+  15 levels in total.
+* Both flag the bottom level with :data:`BOTTOM_FLAG` (-99999) in the depth
+  coordinate; the real bottom depth is a separate ``bottom_depth`` field.
 """
 
 from __future__ import annotations

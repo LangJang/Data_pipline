@@ -48,11 +48,9 @@ Data_pipline/
 │   └── processed/                  # 最终产品
 │
 └── docs/
-    ├── architecture.md             # 架构与技术参考（原 TECHNICAL.md）
-    ├── CMEMS_processing.md
-    ├── CMEMS_bottom_extraction.md
-    ├── ROMS_processing.md
-    └── PLAN-refactor.md            # 本次重构的现状梳理与计划
+    ├── USAGE.md                    # 使用手册：命令、参数、产物、排错
+    ├── architecture.md             # 技术参考：数据源、算法、精度
+    └── history.md                  # 重构与决策记录
 ```
 
 > `legacy/` 中的旧脚本已在 `pre-refactor` 标签留存于 git 历史中，工作区不再保留。
@@ -175,12 +173,9 @@ python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.
 
 ## 文档 | Documentation
 
-- **[docs/USAGE.md](docs/USAGE.md)** — 使用手册：命令、参数、目录约定、常见情况
-- **[docs/PLAN-refactor.md](docs/PLAN-refactor.md)** — 现状梳理、问题清单与重构计划
-- **[docs/architecture.md](docs/architecture.md)** — 架构与技术参考
-- **[docs/CMEMS_processing.md](docs/CMEMS_processing.md)** — CMEMS 处理细节
-- **[docs/CMEMS_bottom_extraction.md](docs/CMEMS_bottom_extraction.md)** — 底层提取算法
-- **[docs/ROMS_processing.md](docs/ROMS_processing.md)** — ROMS sigma → z 插值
+- **[docs/USAGE.md](docs/USAGE.md)** — 使用手册：命令、参数、产物结构、工作流、排错
+- **[docs/architecture.md](docs/architecture.md)** — 技术参考：数据源、算法、精度、资源
+- **[docs/history.md](docs/history.md)** — 重构过程、关键决策、踩过的坑
 - **[CLAUDE.md](CLAUDE.md)** — AI 助手上下文
 
 ## License
