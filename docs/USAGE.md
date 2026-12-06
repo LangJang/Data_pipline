@@ -378,10 +378,21 @@ python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_PH_2021-02.nc
 scs-pipeline roms-depth --dry-run                       # 确认它被识别
 scs-pipeline roms-depth --start-date 20210206 --end-date 20210206
 
-# 2. 校验 + 出图
+# 2A. 原生模式（roms.regrid: false）：单文件
 python scripts/check_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
 python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210206Z12.nc
+
+# 2B. 重采样模式（roms.regrid: true）：两个文件
+python scripts/check_roms_regridded_product.py `
+    data/processed/roms/roms_avg_20210206Z12_0.05deg.nc `
+    --flow   data/processed/roms/roms_avg_20210206Z12_0.05deg_flow.nc `
+    --native data/processed/roms/roms_avg_20210206Z12.nc
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210206Z12_0.05deg.nc
 ```
+
+> `check_roms_product.py` 只接受**原生**产物；重采样产物用
+> `check_roms_regridded_product.py`。后者默认不找 `data/raw/roms`，数值对比参考是
+> `--native` 指定的原生产物。
 
 ### 6.2 处理新的一个月 CMEMS
 
