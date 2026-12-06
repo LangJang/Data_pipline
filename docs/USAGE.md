@@ -179,6 +179,34 @@ scs-pipeline roms-depth --start-date 20210201 --end-date 20210205
 scs-pipeline roms-depth --overwrite --start-date 20210201 --end-date 20210201
 ```
 
+#### 水平重采样（可选）
+
+在 YAML 里打开 `roms.regrid`，产物会从 1 个原生文件变成 2 个规则网格文件：
+
+```yaml
+grid:
+  resolution: 0.05
+  lon_range: [90.0, 134.0]   # 与 CMEMS 0.05° 产物逐点对齐
+  lat_range: [0.0, 30.5]
+
+roms:
+  regrid: true
+  method: bilinear
+  flow_product: separate
+  min_valid_fraction: 0.5
+```
+
+输出：
+
+| 文件 | 内容 | 水平结构 |
+|---|---|---|
+| `<名字>_0.05deg.nc` | `temp/salt/w`、`bottom_depth`、`mask_rho` | 1D `latitude × longitude` |
+| `<名字>_0.05deg_flow.nc` | `u/v`、`bottom_depth_u/v`、`mask_u/v` | C 网格：u 在 `(eta, xi_u)`，v 在 `(eta_v, xi)`，坐标是 `x/y` 索引，附 2D `lon_u/lat_u/lon_v/lat_v` |
+
+`w` 放在 tracer 里，因为它的水平位置是 RHO 单元中心。`flow_product: none` 时只生成 tracer 文件。`roms.regrid: false` 时保持原来的单文件原生网格。
+
+双线性重采样会做有效面积掩码：源数据中的陆地、海底以下和 `1e37` 缺测不参与插值；目标格子的有效比例低于 `min_valid_fraction` 时输出缺测。
+
 ### 3.5 `preview` — 交互式三合一预览
 
 给单个文件出「地图 + 时间序列 + 垂向剖面」三联图。**首次运行会联网**下载 cartopy 海岸线，
@@ -246,7 +274,8 @@ run_cmems(settings, time_range=["2021-02-01", "2021-02-28"])
 | 深度坐标第 15 个值 | `-99999`（标记） | `-99999`（标记） |
 | **底层真实深度** | `bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= 地形 `h`，陆地 NaN） | `bottom_depth(lat, lon)`（= 最深有效层的中心深度） |
 | 缺失值 | `1e37`（带 `_FillValue`，xarray 读进来是 NaN） | NaN |
-| 水平网格 | 1668×2340 曲线网格 | 0.05° 规则网格，611×882 |
+| 水平网格（原生） | 1668×2340 可分离矩形网格（存为 2D） | 0.05° 规则网格，611×882 |
+| 水平网格（`roms.regrid`） | tracer：`latitude × longitude`；flow：u `(eta, xi_u)`、v `(eta_v, xi)` | 同左 |
 | 时间分辨率 | 1 天/文件 | 日（pH 为月） |
 
 > 两侧的 `bottom_depth` 含义略有差别：ROMS 存的是**海底面**（`h`），CMEMS 存的是**最深层中心**
@@ -255,12 +284,16 @@ run_cmems(settings, time_range=["2021-02-01", "2021-02-28"])
 
 ### 4.2 字段清单
 
-**ROMS 产物**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w (15, eta, xi)`、
+**ROMS 原生产物**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w (15, eta, xi)`、
 `lon_rho/lat_rho/lon_u/lat_u/lon_v/lat_v`、`mask_rho/mask_u/mask_v`、
 `bottom_depth(eta_rho, xi_rho)`、`bottom_depth_u`、`bottom_depth_v`。
 
-**CMEMS 产物**：`depth(15)`、`time`、`latitude(611)`、`longitude(882)`、
-`{var}(time, depth, lat, lon)`、`bottom_depth(lat, lon)`。
+**ROMS 重采样 tracer 产物**：`depth(15)`、`ocean_time`、`latitude/longitude`（1D）、
+`temp/salt/w (ocean_time, depth, latitude, longitude)`、`bottom_depth`、`mask_rho`。
+
+**ROMS 重采样 flow 产物**：`depth(15)`、`ocean_time`、`x_u/y/x/y_v`（索引坐标）、
+`u(ocean_time, depth, eta, xi_u)`、`v(ocean_time, depth, eta_v, xi)`、
+`lon_u/lat_u/lon_v/lat_v`（2D 辅助）、`bottom_depth_u/v`、`mask_u/v`。
 
 **CMEMS 产物**：`depth(15)`、`time`、`latitude(611)`、`longitude(882)`、
 `{var}(time, depth, lat, lon)`、`bottom_depth(lat, lon)`。
@@ -304,16 +337,29 @@ python scripts/check_cmems_product.py data/processed/cmems/SCS_cmems_no3_po4_si_
 
 检查结构、时间轴、与原始文件的独立重算（容差 1e-4）、浅水区超出海底必须为 NaN。
 
-### 5.3 `scripts/preview_roms_product.py`
+### 5.3 `scripts/check_roms_regridded_product.py`
+
+```powershell
+python scripts/check_roms_regridded_product.py `
+    data/processed/roms/roms_avg_20210201Z12_0.05deg.nc `
+    --flow   data/processed/roms/roms_avg_20210201Z12_0.05deg_flow.nc `
+    --native data/processed/roms/roms_avg_20210201Z12.nc
+```
+
+检查 tracer/flow 的维度、1D 经纬度、C 网格形状，并把抽样点与原生网格上的独立双线性插值对比。
+`--native` 是可选的数值参考；没有它时只做结构检查。
+
+### 5.4 `scripts/preview_roms_product.py`
 
 ```powershell
 python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12_0.05deg.nc
 ```
 
 纯 matplotlib，不联网，输出同目录 `<名字>_preview.png`
-（表层 / 200 m / 400 m 分布 + 中心点剖面 + 底层值标注）。
+（表层 / 200 m / 400 m 分布 + 中心点剖面 + 底层值标注）。原生和 1D 经纬度的重采样 tracer 产物都支持。
 
-### 5.4 `scripts/inspect_cmems_file.py`
+### 5.5 `scripts/inspect_cmems_file.py`
 
 ```powershell
 python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_PH_2021-02.nc

@@ -1,0 +1,65 @@
+# ROMS 处理配置（2019–2025）
+#
+# 作用：把 ROMS 的地形跟随 sigma 坐标插值到 15 个固定深度层
+#       （0, 20, …, 400 m 共 14 个标准层 + 1 个底层）。
+#
+# 叠加顺序（后者覆盖前者）：
+#   configs/default.yaml  →  本文件  →  configs/local.yaml
+# 所以这里只写与默认配置不同的键。
+#
+# 试运行（只列出会处理哪些文件）：
+#   python scripts/run_pipeline.py --config configs/roms-2019-2025.yaml --stages roms --dry-run
+#
+# 正式处理（默认跳过已存在的产物）：
+#   python scripts/run_pipeline.py --config configs/roms-2019-2025.yaml --stages roms
+#
+# 按年份分批（推荐，便于控制磁盘占用）：
+#   python scripts/run_pipeline.py --config configs/roms-2019-2025.yaml --stages roms \
+#       --start-date 20190101 --end-date 20191231
+#
+# 等价的 CLI 写法：
+#   scs-pipeline --config configs/roms-2019-2025.yaml roms-depth \
+#       --start-date 20190101 --end-date 20191231
+#
+# 说明：
+#   * 输入文件名必须是 roms_avg_YYYYMMDDZ12.nc。--start-date/--end-date 是按
+#     文件名里的 YYYYMMDD 过滤的；换了命名规则，日期过滤会失效。
+#   * 每个输入文件只处理第 1 个 ocean_time，输出也只有一个时间层。
+#   * 当前 ROMS 处理器只认 temp / salt / u / v / w。如果 ROMS 文件里是
+#     no3/po4/o2/chl 等生物地球化学变量，YAML 改不了，需要先扩展
+#     src/scs_pipeline/roms/depth.py 里的 ALL_3D_VARS。
+#   * 日期范围、--overwrite、--dry-run 目前只能走命令行，不是 YAML 键。
+
+grid:
+  # 目标水平分辨率。0.05 与 CMEMS 的 0.05° 产品逐点对齐。
+  resolution: 0.05
+  # 目标范围；显式写出才能保证和 CMEMS 产物使用同一套经纬度格点。
+  lon_range: [90.0, 134.0]
+  lat_range: [0.0, 30.5]
+
+roms:
+  # 原始日平均文件所在目录。可以是绝对路径，也可以是相对项目根的路径。
+  # raw_dir: E:/ROMS/2019
+  # 示例：
+  # raw_dir: E:/scs_roms/raw
+
+  # 产物目录。注意：不要和 raw_dir 设成同一个目录。
+  # 重采样后每个输入生成两个产物：
+  #   <名字>_0.05deg.nc       temp/salt/w + bottom_depth + mask_rho
+  #   <名字>_0.05deg_flow.nc  u/v + bottom_depth_u/v + mask_u/v
+  # out_dir: E:/ROMS/2019_processed
+  # 示例：
+  # out_dir: E:/scs_roms/processed
+
+  # 文件匹配模式；默认就是 roms_avg_*Z12.nc。
+  pattern: "roms_avg_*Z12.nc"
+
+  # 打开水平重采样；关闭时保持原生 Arakawa-C 单文件产物。
+  regrid: true
+  method: bilinear
+  flow_product: separate
+  min_valid_fraction: 0.5
+
+# 先用仓库里现有的 3 个样本文件试跑时，把上面两行改成：
+#   raw_dir: data/raw/roms
+#   out_dir: data/processed/roms

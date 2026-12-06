@@ -48,9 +48,18 @@ def main() -> int:
 
     var = ds.variables[args.var]
     depth = np.asarray(ds.variables["depth"][:], dtype=float)
-    lon = np.asarray(ds.variables["lon_rho"][:], dtype=float)[:: args.stride, :: args.stride]
-    lat = np.asarray(ds.variables["lat_rho"][:], dtype=float)[:: args.stride, :: args.stride]
-    mask = np.asarray(ds.variables["mask_rho"][:])[:: args.stride, :: args.stride]
+    regridded = ("longitude" in ds.variables and "latitude" in ds.variables
+                 and "lon_rho" not in ds.variables)
+    if regridded:
+        lon = np.asarray(ds.variables["longitude"][:], dtype=float)[:: args.stride]
+        lat = np.asarray(ds.variables["latitude"][:], dtype=float)[:: args.stride]
+        mask_full = np.asarray(ds.variables["mask_rho"][:])
+        mask = mask_full[:: args.stride, :: args.stride]
+    else:
+        lon = np.asarray(ds.variables["lon_rho"][:], dtype=float)[:: args.stride, :: args.stride]
+        lat = np.asarray(ds.variables["lat_rho"][:], dtype=float)[:: args.stride, :: args.stride]
+        mask_full = np.asarray(ds.variables["mask_rho"][:])
+        mask = mask_full[:: args.stride, :: args.stride]
     units = getattr(var, "units", "")
 
     def layer(idx):
@@ -82,17 +91,22 @@ def main() -> int:
         fig.colorbar(pm, ax=ax, shrink=0.85, pad=0.02)
 
     # 垂向剖面：取最深的水点
-    h = np.asarray(ds.variables["mask_rho"][:])  # 仅用于定位
-    mask_full = np.asarray(ds.variables["mask_rho"][:])
-    h_full = None
-    try:
-        h_full = np.asarray(ds.variables["h"][:], dtype=float) if "h" in ds.variables else None
-    except Exception:
-        h_full = None
+    if regridded:
+        bathy = np.asarray(ds.variables["bottom_depth"][:], dtype=float)
+        lon_full = np.asarray(ds.variables["longitude"][:], dtype=float)
+        lat_full = np.asarray(ds.variables["latitude"][:], dtype=float)
+    elif "h" in ds.variables:
+        bathy = np.asarray(ds.variables["h"][:], dtype=float)
+        lon_full = None
+        lat_full = None
+    else:
+        bathy = None
+        lon_full = None
+        lat_full = None
 
-    if h_full is not None:
-        deep = np.argwhere((mask_full == 1) & (h_full > 0))
-        j, i = deep[np.argmax(h_full[deep[:, 0], deep[:, 1]])]
+    if bathy is not None:
+        deep = np.argwhere((mask_full == 1) & np.isfinite(bathy))
+        j, i = deep[np.argmax(bathy[deep[:, 0], deep[:, 1]])]
     else:
         j, i = mask_full.shape[0] // 2, mask_full.shape[1] // 2
 
@@ -107,8 +121,12 @@ def main() -> int:
     ax.set_xlabel(f"{args.var} [{units}]")
     ax.set_ylabel("depth (m)")
     try:
-        lon_v = float(ds.variables["lon_rho"][j, i])
-        lat_v = float(ds.variables["lat_rho"][j, i])
+        if regridded:
+            lon_v = float(lon_full[i])
+            lat_v = float(lat_full[j])
+        else:
+            lon_v = float(ds.variables["lon_rho"][j, i])
+            lat_v = float(ds.variables["lat_rho"][j, i])
         where = f"({lat_v:.1f}°N, {lon_v:.1f}°E)"
     except Exception:
         where = f"(eta={j}, xi={i})"

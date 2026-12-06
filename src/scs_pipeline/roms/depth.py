@@ -19,13 +19,25 @@ Date: 2026-07-27
 import os
 import time
 import glob
+import math
 import argparse
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional, Tuple
+
 import numpy as np
 import netCDF4 as nc
-from datetime import datetime
+import xarray as xr
+from scipy.interpolate import RegularGridInterpolator
+from scipy.ndimage import distance_transform_edt
 
-from ..constants import ROMS_DEPTH_VALUES, ROMS_FILL_VALUE
-from ..settings import get_settings
+from ..constants import (
+    COMPRESS_LEVEL,
+    GRID_RESOLUTION,
+    ROMS_DEPTH_VALUES,
+    ROMS_FILL_VALUE,
+)
+from ..settings import Settings, get_settings
 
 # ============================================================================
 # Configuration
@@ -99,6 +111,296 @@ ALL_3D_VARS.update(S_RHO_V_VARS)
 ALL_3D_VARS.update(S_W_VARS)
 
 FILL_VALUE = ROMS_FILL_VALUE
+
+#: Variables written to the tracer product when horizontal regridding is on.
+TRACER_VARS = ("temp", "salt", "w")
+
+#: Variables written to the separate flow product when horizontal regridding is on.
+FLOW_VARS = ("u", "v")
+
+#: Values at or above this magnitude are ROMS' 1e37 missing sentinel.
+MISSING_THRESHOLD = np.float32(1.0e30)
+
+# ============================================================================
+# Horizontal regridding
+# ============================================================================
+
+
+@dataclass(frozen=True)
+class RegridSpec:
+    """Horizontal resampling settings for ROMS products."""
+
+    resolution: float
+    lon_range: Optional[Tuple[float, float]] = None
+    lat_range: Optional[Tuple[float, float]] = None
+    method: str = "bilinear"
+    flow_product: bool = True
+    min_valid_fraction: float = 0.5
+
+
+def regrid_spec_from_settings(settings: Settings) -> Optional[RegridSpec]:
+    """Return a :class:`RegridSpec` when ``roms.regrid`` is enabled."""
+    if not bool(settings.get_in("roms.regrid", False)):
+        return None
+
+    lon_range = settings.get_in("grid.lon_range")
+    lat_range = settings.get_in("grid.lat_range")
+    return RegridSpec(
+        resolution=float(settings.get_in("grid.resolution", GRID_RESOLUTION)),
+        lon_range=tuple(float(v) for v in lon_range) if lon_range else None,
+        lat_range=tuple(float(v) for v in lat_range) if lat_range else None,
+        method=str(settings.get_in("roms.method", "bilinear")),
+        flow_product=str(settings.get_in("roms.flow_product", "separate")) != "none",
+        min_valid_fraction=float(
+            settings.get_in("roms.min_valid_fraction", 0.5)
+        ),
+    )
+
+
+def _axis_from_range(start, stop, resolution, name: str) -> np.ndarray:
+    """Build a uniformly spaced axis that includes both endpoints."""
+    start = float(start)
+    stop = float(stop)
+    resolution = float(resolution)
+    if resolution <= 0:
+        raise ValueError(f"{name} resolution must be positive, got {resolution}")
+    if not stop > start:
+        raise ValueError(f"{name} range must be increasing: {start}..{stop}")
+    count = int(round((stop - start) / resolution)) + 1
+    if count < 2:
+        raise ValueError(
+            f"{name} range {start}..{stop} is too small for resolution {resolution}"
+        )
+    return np.linspace(start, stop, count, dtype=np.float64)
+
+
+def target_axes(lon_src, lat_src, spec: RegridSpec) -> Tuple[np.ndarray, np.ndarray]:
+    """Return the regular latitude/longitude axes for the regridded products.
+
+    An explicit ``grid.lon_range`` / ``grid.lat_range`` wins; otherwise the
+    source extent is expanded to whole multiples of the target resolution.
+    """
+    lon_src = np.asarray(lon_src, dtype=np.float64)
+    lat_src = np.asarray(lat_src, dtype=np.float64)
+
+    if spec.lon_range is not None:
+        lon = _axis_from_range(*spec.lon_range, spec.resolution, "longitude")
+    else:
+        lon = _axis_from_range(
+            math.floor(lon_src.min() / spec.resolution) * spec.resolution,
+            math.ceil(lon_src.max() / spec.resolution) * spec.resolution,
+            spec.resolution,
+            "longitude",
+        )
+
+    if spec.lat_range is not None:
+        lat = _axis_from_range(*spec.lat_range, spec.resolution, "latitude")
+    else:
+        lat = _axis_from_range(
+            math.floor(lat_src.min() / spec.resolution) * spec.resolution,
+            math.ceil(lat_src.max() / spec.resolution) * spec.resolution,
+            spec.resolution,
+            "latitude",
+        )
+    return lon, lat
+
+
+def flow_axes(lon: np.ndarray, lat: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Return the C-grid axes for u (lon midpoints) and v (lat midpoints)."""
+    if len(lon) < 2 or len(lat) < 2:
+        raise ValueError("target grid needs at least 2 points per axis")
+    lon_u = 0.5 * (lon[:-1] + lon[1:])
+    lat_v = 0.5 * (lat[:-1] + lat[1:])
+    return lon_u, lat_v
+
+
+def _separable_axes(lon2d, lat2d, name: str) -> Tuple[np.ndarray, np.ndarray]:
+    """Extract 1D axes from a rectilinear ROMS lon/lat pair.
+
+    ROMS stores these as 2D arrays, but the regional grid is separable:
+    longitude depends only on xi and latitude only on eta.
+    """
+    lon2d = np.asarray(lon2d, dtype=np.float64)
+    lat2d = np.asarray(lat2d, dtype=np.float64)
+    if lon2d.ndim != 2 or lat2d.ndim != 2 or lon2d.shape != lat2d.shape:
+        raise ValueError(f"{name}: lon/lat must have the same 2D shape")
+    lon1d = lon2d[0, :].copy()
+    lat1d = lat2d[:, 0].copy()
+    if not np.allclose(lon2d, lon1d[np.newaxis, :], atol=1e-6):
+        raise ValueError(f"{name}: longitude is not separable along xi")
+    if not np.allclose(lat2d, lat1d[:, np.newaxis], atol=1e-6):
+        raise ValueError(f"{name}: latitude is not separable along eta")
+    if np.any(np.diff(lon1d) <= 0) or np.any(np.diff(lat1d) <= 0):
+        raise ValueError(f"{name}: source axes must be strictly increasing")
+    return lon1d, lat1d
+
+
+def _valid_mask(data, mask=None) -> np.ndarray:
+    """Finite, non-sentinel samples; optionally intersect with a ROMS mask."""
+    valid = np.isfinite(data) & (np.abs(data) < MISSING_THRESHOLD)
+    if mask is not None:
+        valid &= np.asarray(mask) == 1
+    return valid
+
+
+def _nearest_fill(data: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Fill invalid cells from the nearest valid cell (bilinear stencil aid)."""
+    if valid.all() or not valid.any():
+        return data
+    invalid = ~valid
+    indices = distance_transform_edt(
+        invalid, return_distances=False, return_indices=True
+    )
+    return data[tuple(indices)]
+
+
+def bilinear_regrid(
+    data,
+    lon_src,
+    lat_src,
+    lon_dst,
+    lat_dst,
+    mask=None,
+    min_valid_fraction: float = 0.5,
+) -> np.ndarray:
+    """Bilinearly resample a ``(lat, lon)`` field onto a regular target grid.
+
+    Missing source samples (NaN or the ROMS 1e37 sentinel) are excluded from the
+    valid fraction. A target cell is kept only when the interpolated valid
+    fraction is at least ``min_valid_fraction``.
+    """
+    data = np.asarray(data, dtype=np.float32)
+    lon_src = np.asarray(lon_src, dtype=np.float64)
+    lat_src = np.asarray(lat_src, dtype=np.float64)
+    lon_dst = np.asarray(lon_dst, dtype=np.float64)
+    lat_dst = np.asarray(lat_dst, dtype=np.float64)
+
+    if data.shape != (len(lat_src), len(lon_src)):
+        raise ValueError(
+            f"data shape {data.shape} does not match "
+            f"(lat={len(lat_src)}, lon={len(lon_src)})"
+        )
+
+    valid = _valid_mask(data, mask)
+    out = np.full((len(lat_dst), len(lon_dst)), np.nan, dtype=np.float32)
+    if not valid.any():
+        return out
+
+    work = np.where(valid, data, np.nan)
+    filled = _nearest_fill(work, valid)
+
+    interpolator = RegularGridInterpolator(
+        (lat_src, lon_src),
+        filled,
+        method="linear",
+        bounds_error=False,
+        fill_value=np.nan,
+    )
+    lon_grid, lat_grid = np.meshgrid(lon_dst, lat_dst)
+    points = np.column_stack((lat_grid.ravel(), lon_grid.ravel()))
+    values = interpolator(points).reshape(lat_grid.shape)
+
+    if min_valid_fraction > 0:
+        fraction_interpolator = RegularGridInterpolator(
+            (lat_src, lon_src),
+            valid.astype(np.float32),
+            method="linear",
+            bounds_error=False,
+            fill_value=0.0,
+        )
+        fraction = fraction_interpolator(points).reshape(lat_grid.shape)
+        values = np.where(fraction >= float(min_valid_fraction), values, np.nan)
+
+    return values.astype(np.float32)
+
+
+def regrid_levels(
+    layers,
+    lon_src,
+    lat_src,
+    lon_dst,
+    lat_dst,
+    mask,
+    min_valid_fraction: float = 0.5,
+) -> np.ndarray:
+    """Apply :func:`bilinear_regrid` to every depth level of a 3D stack."""
+    layers = np.asarray(layers, dtype=np.float32)
+    out = np.full(
+        (layers.shape[0], len(lat_dst), len(lon_dst)),
+        np.nan,
+        dtype=np.float32,
+    )
+    for level in range(layers.shape[0]):
+        out[level] = bilinear_regrid(
+            layers[level],
+            lon_src,
+            lat_src,
+            lon_dst,
+            lat_dst,
+            mask=mask,
+            min_valid_fraction=min_valid_fraction,
+        )
+    return out
+
+
+def _valid_fraction(
+    valid,
+    lon_src,
+    lat_src,
+    lon_dst,
+    lat_dst,
+) -> np.ndarray:
+    lon_grid, lat_grid = np.meshgrid(
+        np.asarray(lon_dst, dtype=np.float64),
+        np.asarray(lat_dst, dtype=np.float64),
+    )
+    points = np.column_stack((lat_grid.ravel(), lon_grid.ravel()))
+    interpolator = RegularGridInterpolator(
+        (np.asarray(lat_src, dtype=np.float64),
+         np.asarray(lon_src, dtype=np.float64)),
+        np.asarray(valid, dtype=np.float32),
+        method="linear",
+        bounds_error=False,
+        fill_value=0.0,
+    )
+    return interpolator(points).reshape(lat_grid.shape)
+
+
+def regrid_mask(
+    mask,
+    lon_src,
+    lat_src,
+    lon_dst,
+    lat_dst,
+    min_valid_fraction: float = 0.5,
+) -> np.ndarray:
+    """Resample a 0/1 mask by majority of the interpolated valid fraction."""
+    fraction = _valid_fraction(
+        np.asarray(mask) == 1, lon_src, lat_src, lon_dst, lat_dst
+    )
+    return (fraction >= float(min_valid_fraction)).astype(np.int8)
+
+
+def regrid_static(
+    data,
+    mask,
+    lon_src,
+    lat_src,
+    lon_dst,
+    lat_dst,
+    min_valid_fraction: float = 0.5,
+) -> np.ndarray:
+    """Resample a static 2D field such as ``h`` or ``bottom_depth``."""
+    return bilinear_regrid(
+        data,
+        lon_src,
+        lat_src,
+        lon_dst,
+        lat_dst,
+        mask=mask,
+        min_valid_fraction=min_valid_fraction,
+    )
+
 
 # ============================================================================
 # Depth computation
@@ -196,7 +498,7 @@ def interp_to_depth_levels(data_3d, z_3d, h_2d, mask_2d, fill_value=FILL_VALUE):
 
     Returns
     -------
-    result : ndarray (16, ny, nx), float32
+    result : ndarray (15, ny, nx), float32
         Field values at output depth levels.
     """
     ns, ny, nx = data_3d.shape
@@ -502,6 +804,358 @@ def process_file(input_path, output_path):
 
 
 # ============================================================================
+# Regridded products (tracer + flow)
+# ============================================================================
+
+
+def _read_ocean_time(src):
+    var = src.variables["ocean_time"]
+    values = np.asarray(var[:], dtype=np.float64)
+    attrs = {name: var.getncattr(name) for name in var.ncattrs()
+             if name != "_FillValue"}
+    return values, attrs
+
+
+def _float_encoding(names, complevel=COMPRESS_LEVEL):
+    return {
+        name: {
+            "zlib": True,
+            "complevel": int(complevel),
+            "shuffle": True,
+            "dtype": "float32",
+            "_FillValue": np.float32(ROMS_FILL_VALUE),
+        }
+        for name in names
+    }
+
+
+def _depth_coord_attrs():
+    return {
+        "long_name": "target depth level",
+        "units": "meter",
+        "positive": "down",
+        "flag_values": "-99999",
+        "flag_meanings": "bottom_layer_variable_depth",
+        "comment": (
+            "Depth levels: 0=surface (top sigma layer), "
+            "20-400m=linearly interpolated, "
+            "-99999=bottom (deepest sigma layer, depth varies spatially)"
+        ),
+    }
+
+
+def _target_attrs(spec: RegridSpec, source_path: str, product: str):
+    return {
+        "title": f"ROMS {product} product regridded to {spec.resolution:g} degrees",
+        "source_file": os.path.basename(source_path),
+        "regrid_method": spec.method,
+        "target_resolution": f"{spec.resolution:g}",
+        "target_lon_range": "%.6f,%.6f" % (spec.lon_range if spec.lon_range
+                                           else (float("nan"), float("nan"))),
+        "target_lat_range": "%.6f,%.6f" % (spec.lat_range if spec.lat_range
+                                           else (float("nan"), float("nan"))),
+        "history": (
+            f'{datetime.now().strftime("%Y-%m-%d %H:%M:%S")} '
+            "sigma-to-z depth interpolation + horizontal bilinear regridding"
+        ),
+    }
+
+
+def _write_tracer(output_path, spec, tracer_data, lon, lat,
+                  bottom_depth, mask, ocean_time, ot_attrs, source_path):
+    """Write the regular-grid tracer product (temp, salt, w)."""
+    variables = {
+        name: (("ocean_time", "depth", "latitude", "longitude"),
+               np.asarray(array, dtype=np.float32)[np.newaxis, ...])
+        for name, array in tracer_data.items()
+    }
+    ds = xr.Dataset(
+        variables,
+        coords={
+            "ocean_time": ("ocean_time", ocean_time, ot_attrs),
+            "depth": ("depth", ROMS_DEPTH_VALUES.astype(np.float32),
+                      _depth_coord_attrs()),
+            "latitude": ("latitude", np.asarray(lat, dtype=np.float64),
+                         {"units": "degrees_north", "axis": "Y"}),
+            "longitude": ("longitude", np.asarray(lon, dtype=np.float64),
+                          {"units": "degrees_east", "axis": "X"}),
+        },
+    )
+    ds["bottom_depth"] = (
+        ("latitude", "longitude"),
+        np.asarray(bottom_depth, dtype=np.float32),
+        {"units": "meter", "positive": "down",
+         "long_name": "bilinearly regridded sea floor depth"},
+    )
+    ds["mask_rho"] = (
+        ("latitude", "longitude"),
+        np.asarray(mask, dtype=np.int8),
+        {"long_name": "regridded land-sea mask (1=water)"},
+    )
+    ds.attrs = _target_attrs(spec, source_path, "tracer")
+
+    encoding = _float_encoding(list(tracer_data) + ["bottom_depth"])
+    encoding["ocean_time"] = {"dtype": "float64"}
+    tmp = output_path + ".tmp"
+    ds.to_netcdf(tmp, format="NETCDF4", engine="netcdf4",
+                 unlimited_dims=["ocean_time"], encoding=encoding)
+    ds.close()
+    os.replace(tmp, output_path)
+    return output_path
+
+
+def _write_flow(output_path, spec, flow_data, lon_u, lat_v, lon, lat,
+                bottom_depth_u, bottom_depth_v, mask_u, mask_v,
+                ocean_time, ot_attrs, source_path):
+    """Write the separate C-grid flow product (u, v)."""
+    u = np.asarray(flow_data["u"], dtype=np.float32)
+    v = np.asarray(flow_data["v"], dtype=np.float32)
+    if u.ndim != 3 or v.ndim != 3:
+        raise ValueError("flow arrays must be (depth, eta, xi)")
+
+    ny, nx_u = u.shape[1], u.shape[2]
+    ny_v, nx = v.shape[1], v.shape[2]
+    lon = np.asarray(lon, dtype=np.float64)
+    lat = np.asarray(lat, dtype=np.float64)
+    lon_u = np.asarray(lon_u, dtype=np.float64)
+    lat_v = np.asarray(lat_v, dtype=np.float64)
+
+    ds = xr.Dataset(
+        {
+            "u": (("ocean_time", "depth", "eta", "xi_u"),
+                  u[np.newaxis, ...]),
+            "v": (("ocean_time", "depth", "eta_v", "xi"),
+                  v[np.newaxis, ...]),
+        },
+        coords={
+            "ocean_time": ("ocean_time", ocean_time, ot_attrs),
+            "depth": ("depth", ROMS_DEPTH_VALUES.astype(np.float32),
+                      _depth_coord_attrs()),
+            "x_u": ("xi_u", np.arange(nx_u, dtype=np.int32),
+                    {"long_name": "u-grid x index"}),
+            "y": ("eta", np.arange(ny, dtype=np.int32),
+                  {"long_name": "tracer-grid y index"}),
+            "x": ("xi", np.arange(nx, dtype=np.int32),
+                  {"long_name": "tracer-grid x index"}),
+            "y_v": ("eta_v", np.arange(ny_v, dtype=np.int32),
+                    {"long_name": "v-grid y index"}),
+        },
+    )
+    ds["lon_u"] = (
+        ("eta", "xi_u"),
+        np.broadcast_to(lon_u[np.newaxis, :], (ny, nx_u)).astype(np.float64),
+        {"units": "degrees_east", "long_name": "longitude of u points"},
+    )
+    ds["lat_u"] = (
+        ("eta", "xi_u"),
+        np.broadcast_to(lat[:, np.newaxis], (ny, nx_u)).astype(np.float64),
+        {"units": "degrees_north", "long_name": "latitude of u points"},
+    )
+    ds["lon_v"] = (
+        ("eta_v", "xi"),
+        np.broadcast_to(lon[np.newaxis, :], (ny_v, nx)).astype(np.float64),
+        {"units": "degrees_east", "long_name": "longitude of v points"},
+    )
+    ds["lat_v"] = (
+        ("eta_v", "xi"),
+        np.broadcast_to(lat_v[:, np.newaxis], (ny_v, nx)).astype(np.float64),
+        {"units": "degrees_north", "long_name": "latitude of v points"},
+    )
+    ds["bottom_depth_u"] = (
+        ("eta", "xi_u"), np.asarray(bottom_depth_u, dtype=np.float32),
+        {"units": "meter", "positive": "down"},
+    )
+    ds["bottom_depth_v"] = (
+        ("eta_v", "xi"), np.asarray(bottom_depth_v, dtype=np.float32),
+        {"units": "meter", "positive": "down"},
+    )
+    ds["mask_u"] = (
+        ("eta", "xi_u"), np.asarray(mask_u, dtype=np.int8),
+        {"long_name": "regridded u-grid mask (1=water)"},
+    )
+    ds["mask_v"] = (
+        ("eta_v", "xi"), np.asarray(mask_v, dtype=np.int8),
+        {"long_name": "regridded v-grid mask (1=water)"},
+    )
+    ds["u"].attrs = {
+        "long_name": "u-momentum component at depth levels",
+        "units": "meter second-1",
+        "grid": "u",
+    }
+    ds["v"].attrs = {
+        "long_name": "v-momentum component at depth levels",
+        "units": "meter second-1",
+        "grid": "v",
+    }
+    ds.attrs = _target_attrs(spec, source_path, "flow")
+    ds.attrs["grid_type"] = "arakawa-c staggered (u at xi_u, v at eta_v)"
+
+    encoding = _float_encoding(["u", "v", "bottom_depth_u", "bottom_depth_v"])
+    encoding["ocean_time"] = {"dtype": "float64"}
+    for name in ("lon_u", "lat_u", "lon_v", "lat_v"):
+        encoding[name] = {
+            "zlib": True,
+            "complevel": int(COMPRESS_LEVEL),
+            "shuffle": True,
+            "dtype": "float64",
+        }
+    tmp = output_path + ".tmp"
+    ds.to_netcdf(tmp, format="NETCDF4", engine="netcdf4",
+                 unlimited_dims=["ocean_time"], encoding=encoding)
+    ds.close()
+    os.replace(tmp, output_path)
+    return output_path
+
+
+def process_file_regrid(input_path, tracer_path, flow_path, spec: RegridSpec):
+    """Process one ROMS file into a tracer product and a separate flow product."""
+    t_start = time.time()
+
+    with nc.Dataset(input_path, "r") as src:
+        h = src.variables["h"][:].astype(np.float32)
+        mask_rho = src.variables["mask_rho"][:].astype(np.int32)
+        mask_u = src.variables["mask_u"][:].astype(np.int32)
+        mask_v = src.variables["mask_v"][:].astype(np.int32)
+        zeta = src.variables["zeta"][0, :, :].astype(np.float32)
+        Cs_r = src.variables["Cs_r"][:].astype(np.float32)
+        Cs_w = src.variables["Cs_w"][:].astype(np.float32)
+        s_rho = src.variables["s_rho"][:].astype(np.float32)
+        s_w = src.variables["s_w"][:].astype(np.float32)
+        hc = float(src.variables["hc"][:])
+
+        flip_vertical = bool(s_rho[0] < s_rho[-1])
+        if flip_vertical:
+            s_rho = s_rho[::-1].copy()
+            Cs_r = Cs_r[::-1].copy()
+            s_w = s_w[::-1].copy()
+            Cs_w = Cs_w[::-1].copy()
+
+        lon_rho, lat_rho = _separable_axes(
+            src.variables["lon_rho"][:], src.variables["lat_rho"][:], "rho"
+        )
+        lon_u_src, lat_u_src = _separable_axes(
+            src.variables["lon_u"][:], src.variables["lat_u"][:], "u"
+        )
+        lon_v_src, lat_v_src = _separable_axes(
+            src.variables["lon_v"][:], src.variables["lat_v"][:], "v"
+        )
+
+        lon_t, lat_t = target_axes(lon_rho, lat_rho, spec)
+        lon_u_t, lat_v_t = flow_axes(lon_t, lat_t)
+
+        if not (lon_t[-1] >= lon_rho[0] and lon_t[0] <= lon_rho[-1]
+                and lat_t[-1] >= lat_rho[0] and lat_t[0] <= lat_rho[-1]):
+            raise ValueError("target grid does not overlap the ROMS source grid")
+
+        z_rho = compute_depth_field(zeta, h, s_rho, Cs_r, hc)
+        z_w = compute_depth_field(zeta, h, s_w, Cs_w, hc)
+        h_u, h_v = compute_h_uv(h)
+        zeta_u, zeta_v = compute_zeta_uv(zeta)
+        z_u = compute_depth_field(zeta_u, h_u, s_rho, Cs_r, hc)
+        z_v = compute_depth_field(zeta_v, h_v, s_rho, Cs_r, hc)
+
+        bottom_t = regrid_static(
+            h, mask_rho, lon_rho, lat_rho, lon_t, lat_t,
+            spec.min_valid_fraction,
+        )
+        mask_t = regrid_mask(
+            mask_rho, lon_rho, lat_rho, lon_t, lat_t,
+            spec.min_valid_fraction,
+        )
+
+        tracer_data = {}
+        for var_name in TRACER_VARS:
+            if var_name not in src.variables:
+                print(f"  WARNING: {var_name} not found in file, skipping")
+                continue
+            sv = src.variables[var_name]
+            data = sv[0, :, :, :].astype(np.float32)
+            if flip_vertical:
+                data = data[::-1, :, :].copy()
+            print(f"  Regridding {var_name}...", end=" ", flush=True)
+            layers = interp_to_depth_levels(
+                data,
+                z_w if var_name == "w" else z_rho,
+                h,
+                mask_rho,
+            )
+            tracer_data[var_name] = regrid_levels(
+                layers, lon_rho, lat_rho, lon_t, lat_t, mask_rho,
+                spec.min_valid_fraction,
+            )
+            print(f"done {tracer_data[var_name].shape}")
+
+        flow_data = {}
+        if flow_path is not None:
+            bottom_u_t = regrid_static(
+                h_u, mask_u, lon_u_src, lat_u_src, lon_u_t, lat_t,
+                spec.min_valid_fraction,
+            )
+            bottom_v_t = regrid_static(
+                h_v, mask_v, lon_v_src, lat_v_src, lon_t, lat_v_t,
+                spec.min_valid_fraction,
+            )
+            mask_u_t = regrid_mask(
+                mask_u, lon_u_src, lat_u_src, lon_u_t, lat_t,
+                spec.min_valid_fraction,
+            )
+            mask_v_t = regrid_mask(
+                mask_v, lon_v_src, lat_v_src, lon_t, lat_v_t,
+                spec.min_valid_fraction,
+            )
+
+            for var_name in FLOW_VARS:
+                if var_name not in src.variables:
+                    print(f"  WARNING: {var_name} not found in file, skipping")
+                    continue
+                sv = src.variables[var_name]
+                data = sv[0, :, :, :].astype(np.float32)
+                if flip_vertical:
+                    data = data[::-1, :, :].copy()
+                print(f"  Regridding {var_name}...", end=" ", flush=True)
+                if var_name == "u":
+                    layers = interp_to_depth_levels(data, z_u, h_u, mask_u)
+                    regridded = regrid_levels(
+                        layers, lon_u_src, lat_u_src, lon_u_t, lat_t, mask_u,
+                        spec.min_valid_fraction,
+                    )
+                else:
+                    layers = interp_to_depth_levels(data, z_v, h_v, mask_v)
+                    regridded = regrid_levels(
+                        layers, lon_v_src, lat_v_src, lon_t, lat_v_t, mask_v,
+                        spec.min_valid_fraction,
+                    )
+                flow_data[var_name] = regridded
+                print(f"done {regridded.shape}")
+
+        ocean_time, ot_attrs = _read_ocean_time(src)
+
+        if not tracer_data:
+            raise ValueError(f"{input_path}: no tracer variables found")
+        _write_tracer(
+            tracer_path, spec, tracer_data, lon_t, lat_t,
+            bottom_t, mask_t, ocean_time, ot_attrs, input_path,
+        )
+        if flow_path is not None:
+            if set(flow_data) != set(FLOW_VARS):
+                missing = sorted(set(FLOW_VARS) - set(flow_data))
+                raise ValueError(f"{input_path}: missing flow variables {missing}")
+            _write_flow(
+                flow_path, spec, flow_data, lon_u_t, lat_v_t, lon_t, lat_t,
+                bottom_u_t, bottom_v_t, mask_u_t, mask_v_t,
+                ocean_time, ot_attrs, input_path,
+            )
+
+    elapsed = time.time() - t_start
+    fname = os.path.basename(input_path)
+    outputs = [os.path.basename(tracer_path)]
+    if flow_path is not None:
+        outputs.append(os.path.basename(flow_path))
+    print(f"  -> {fname} processed in {elapsed:.1f}s -> {', '.join(outputs)}")
+    return {"tracer": tracer_path, "flow": flow_path}
+
+
+# ============================================================================
 # Main
 # ============================================================================
 
@@ -567,11 +1221,29 @@ def collect_files(input_dir, pattern=FILE_PATTERN, start_date=None, end_date=Non
     return selected
 
 
+def output_paths(input_path, output_dir, regrid: Optional[RegridSpec] = None):
+    """Return the product path(s) for one ROMS input file."""
+    fname = os.path.basename(input_path)
+    if regrid is None:
+        return {"native": os.path.join(output_dir, fname)}
+
+    stem = os.path.splitext(fname)[0]
+    tag = f"{regrid.resolution:g}deg"
+    paths = {"tracer": os.path.join(output_dir, f"{stem}_{tag}.nc")}
+    if regrid.flow_product:
+        paths["flow"] = os.path.join(output_dir, f"{stem}_{tag}_flow.nc")
+    return paths
+
+
 def process_directory(input_dir, output_dir, pattern=FILE_PATTERN, start_date=None,
-                      end_date=None, overwrite=False, dry_run=False):
+                      end_date=None, overwrite=False, dry_run=False,
+                      regrid: Optional[RegridSpec] = None):
     """批量处理一个目录，返回统计字典。
 
     命令行（``scs-pipeline roms-depth``）和 Python 调用共用这一个入口。
+
+    When ``regrid`` is given, each input produces a tracer product and (unless
+    disabled) a separate flow product instead of the native single file.
 
     Returns
     -------
@@ -588,13 +1260,20 @@ def process_directory(input_dir, output_dir, pattern=FILE_PATTERN, start_date=No
     print(f'Found {len(files)} files to process')
     print(f'Input:  {input_dir}')
     print(f'Output: {output_dir}')
+    if regrid is not None:
+        print(f'Mode:   horizontal regrid @ {regrid.resolution:g} deg '
+              f'({regrid.method}), flow product: '
+              f'{"separate" if regrid.flow_product else "none"}')
 
     os.makedirs(output_dir, exist_ok=True)
 
     if dry_run:
         print('\nDRY RUN — files that would be processed:')
         for path in files[:10]:
+            paths = output_paths(path, output_dir, regrid)
             print(f'  {os.path.basename(path)}')
+            for kind, target in paths.items():
+                print(f'      -> {kind}: {os.path.basename(target)}')
         if len(files) > 10:
             print(f'  ... and {len(files) - 10} more')
         return {'total': len(files), 'done': 0, 'skipped': 0, 'failed': 0,
@@ -606,28 +1285,35 @@ def process_directory(input_dir, output_dir, pattern=FILE_PATTERN, start_date=No
 
     for i, fpath in enumerate(files):
         fname = os.path.basename(fpath)
-        out_path = os.path.join(output_dir, fname)
+        paths = output_paths(fpath, output_dir, regrid)
+        expected = [path for path in paths.values() if path is not None]
 
-        if os.path.exists(out_path) and not overwrite:
+        if all(os.path.exists(path) for path in expected) and not overwrite:
             print(f'[{i+1}/{n_total}] {fname} — SKIPPED (output exists)')
             n_skipped += 1
             continue
 
         print(f'[{i+1}/{n_total}] {fname}')
         try:
-            process_file(fpath, out_path)
+            if regrid is None:
+                process_file(fpath, paths["native"])
+            else:
+                process_file_regrid(
+                    fpath, paths["tracer"], paths.get("flow"), regrid
+                )
             n_processed += 1
         except Exception as exc:                       # noqa: BLE001
             print(f'  ERROR: {exc}')
             import traceback
             traceback.print_exc()
             n_failed += 1
-            for partial in (out_path, out_path + '.tmp'):
-                if os.path.exists(partial):
-                    try:
-                        os.remove(partial)
-                    except OSError:
-                        pass
+            for out_path in expected:
+                for partial in (out_path, out_path + '.tmp'):
+                    if os.path.exists(partial):
+                        try:
+                            os.remove(partial)
+                        except OSError:
+                            pass
 
         if (i + 1) % 10 == 0:
             elapsed = time.time() - t_total_start
@@ -668,6 +1354,7 @@ def main(argv=None) -> int:
         end_date=args.end_date,
         overwrite=args.overwrite,
         dry_run=args.dry_run,
+        regrid=regrid_spec_from_settings(settings),
     )
     return 0 if stats['failed'] == 0 else 1
 

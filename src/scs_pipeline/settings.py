@@ -172,6 +172,22 @@ def validate(data: Mapping[str, Any], source: Path) -> None:
     if not isinstance(complevel, int) or not 1 <= complevel <= 9:
         fail("'grid.compression.complevel' must be an integer in 1..9")
 
+    # Optional explicit target domain for horizontal regridding. When omitted,
+    # ROMS derives the target axes from the source grid, aligned to resolution.
+    for key, lower, upper in (("lon_range", -360.0, 360.0),
+                              ("lat_range", -90.0, 90.0)):
+        value = grid.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, (list, tuple)) or len(value) != 2:
+            fail(f"'grid.{key}' must be a two-element list")
+        try:
+            first, second = (float(v) for v in value)
+        except (TypeError, ValueError):
+            fail(f"'grid.{key}' must contain numbers")
+        if not lower <= first < second <= upper:
+            fail(f"'grid.{key}' must satisfy {lower} <= min < max <= {upper}")
+
     for section in ("cmems", "roms"):
         if not isinstance(data.get(section), Mapping):
             fail(f"missing '{section}' section")
@@ -179,6 +195,20 @@ def validate(data: Mapping[str, Any], source: Path) -> None:
     datasets = data["cmems"].get("datasets")
     if datasets is not None and not isinstance(datasets, Mapping):
         fail("'cmems.datasets' must map filename -> list of variables")
+
+    roms = data["roms"]
+    regrid = roms.get("regrid", False)
+    if not isinstance(regrid, bool):
+        fail("'roms.regrid' must be a boolean")
+    method = roms.get("method", "bilinear")
+    if method not in ("bilinear", "linear"):
+        fail("'roms.method' must be 'bilinear'")
+    flow_product = roms.get("flow_product", "separate")
+    if flow_product not in ("separate", "none"):
+        fail("'roms.flow_product' must be 'separate' or 'none'")
+    min_valid = roms.get("min_valid_fraction", 0.5)
+    if not isinstance(min_valid, (int, float)) or not 0.0 <= float(min_valid) <= 1.0:
+        fail("'roms.min_valid_fraction' must be a number in 0..1")
 
 
 # ---------------------------------------------------------------------------

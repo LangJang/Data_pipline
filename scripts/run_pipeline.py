@@ -39,7 +39,10 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from scs_pipeline.cmems.regrid import export_legacy_bottom, interpolate_cmems  # noqa: E402
-from scs_pipeline.roms.depth import process_directory  # noqa: E402
+from scs_pipeline.roms.depth import (  # noqa: E402
+    process_directory,
+    regrid_spec_from_settings,
+)
 from scs_pipeline.settings import get_settings, load_settings, set_settings  # noqa: E402
 
 STAGES = ("roms", "cmems", "legacy-bottom", "check")
@@ -63,6 +66,7 @@ def run_roms(settings, *, input_dir=None, output_dir=None, start_date=None,
         end_date=end_date,
         overwrite=overwrite,
         dry_run=dry_run,
+        regrid=regrid_spec_from_settings(settings),
     )
 
 

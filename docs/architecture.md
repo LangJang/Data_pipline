@@ -88,8 +88,26 @@ $\zeta$ 同理。`w` 的垂向是 `s_w`（46 层），水平仍在 RHO 网格。
 
 ### 2.5 输出
 
-15 个层位 + 静态的 `bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= $h$，陆地 NaN），
+原生模式：15 个层位 + 静态的 `bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= $h$，陆地 NaN），
 另带 `lon/lat/mask` 的 rho/u/v 三套坐标。写盘走"临时文件 + 改名"，中途失败不会留下半成品。
+
+### 2.5.1 水平重采样（`roms.regrid: true`）
+
+ROMS 的 `lon_rho/lat_rho` 虽然是二维数组，但区域网格是可分离的：
+`lon_rho[0, :]` 只随 `xi` 变，`lat_rho[:, 0]` 只随 `eta` 变。`_separable_axes` 会验证这一点，
+然后按 `grid.lon_range` / `grid.lat_range`（含端点）生成规则目标轴；没有显式范围时，
+把源范围向外扩到 `resolution` 的整数倍。
+
+每个输入文件产出两个产物：
+
+| 产物 | 变量 | 水平结构 |
+|---|---|---|
+| `<stem>_<res>deg.nc` | `temp/salt/w`、`bottom_depth`、`mask_rho` | `latitude × longitude` |
+| `<stem>_<res>deg_flow.nc` | `u/v`、`bottom_depth_u/v`、`mask_u/v` | u 在 `(eta, xi_u)`，v 在 `(eta_v, xi)`；`x/y` 索引坐标 + 2D 辅助 `lon_u/lat_u/lon_v/lat_v` |
+
+水平插值用双线性。源数据中的陆地、海底以下和 `1e37` 缺测先标记为无效；为了让近岸目标格子仍能使用，
+无效点用最近有效点填充，但目标格子的有效面积比例低于 `roms.min_valid_fraction` 时仍输出缺测。
+`w` 留在 tracer 产物，因为它的水平位置是 RHO 中心；flow 产物只放需要 C 网格交错语义的 `u/v`。
 
 ### 2.6 底层深度的口径
 
@@ -163,13 +181,20 @@ time.calendar = "standard"
 | 深度坐标第 15 个值 | `-99999` | `-99999` |
 | 底层深度 | `bottom_depth`（海底面 $h$） | `bottom_depth`（最深层中心） |
 | 缺失值 | `1e37`（带 `_FillValue`） | NaN |
-| 水平网格 | 1668×2340 曲线网格 | 0.05° 规则网格 611×882 |
+| 水平网格（原生） | 1668×2340 可分离矩形网格（存为 2D） | 0.05° 规则网格 611×882 |
+| 水平网格（重采样） | tracer：`latitude × longitude`；flow：u `(eta, xi_u)`、v `(eta_v, xi)` | 同左 |
 | 时间 | 1 天/文件 | 日（pH 为月） |
 
 ### 4.2 字段
 
-**ROMS**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w`、三套 `lon/lat/mask`、
+**ROMS 原生**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w`、三套 `lon/lat/mask`、
 `bottom_depth(_u/_v)`。
+
+**ROMS 重采样 tracer**：`depth(15)`、`ocean_time`、1D `latitude/longitude`、
+`temp/salt/w`、`bottom_depth`、`mask_rho`。
+
+**ROMS 重采样 flow**：`depth(15)`、`ocean_time`、索引坐标 `x_u/y/x/y_v`、
+`u/v`、2D `lon_u/lat_u/lon_v/lat_v`、`bottom_depth_u/v`、`mask_u/v`。
 
 **CMEMS**：`depth(15)`、`time`、`latitude`、`longitude`、`{var}`、`bottom_depth`。
 
@@ -230,7 +255,7 @@ ds.bottom_depth                     # 底层深度
 | `cmems/layers.py` | 纯函数：`vertical_layers` / `interpolate_level` / `find_bottom` |
 | `cmems/regrid.py` | 15 层产品生成 + 旧格式导出 |
 | `cmems/bottom.py` | 从 15 层产物导出旧格式 2D 文件 |
-| `roms/depth.py` | sigma → 固定深度层 |
+| `roms/depth.py` | sigma → 固定深度层；可选水平双线性重采样（tracer + flow 两产物） |
 | `viz/preview.py` | 三合一预览 |
 | `tools.py` | `inspect` / `probe` |
 

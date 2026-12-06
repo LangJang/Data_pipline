@@ -136,3 +136,25 @@ def test_missing_section_raises():
     _write(tmp, "cfg.yaml", VALID.replace("roms:\n", "roms_typo:\n"))
     with expect_error():
         load_settings(config_path="cfg.yaml", root=tmp, use_local=False)
+
+
+def test_bad_roms_method_raises():
+    tmp = _tmpdir()
+    _write(tmp, "cfg.yaml", VALID + "  method: nearest\n")
+    with expect_error():
+        load_settings(config_path="cfg.yaml", root=tmp, use_local=False)
+
+
+def test_bad_min_valid_fraction_raises():
+    tmp = _tmpdir()
+    _write(tmp, "cfg.yaml", VALID + "  min_valid_fraction: 1.5\n")
+    with expect_error():
+        load_settings(config_path="cfg.yaml", root=tmp, use_local=False)
+
+
+def test_bad_lon_range_raises():
+    tmp = _tmpdir()
+    _write(tmp, "cfg.yaml", VALID.replace(
+        "resolution: 0.05", "resolution: 0.05\n  lon_range: [90.0, 80.0]"))
+    with expect_error():
+        load_settings(config_path="cfg.yaml", root=tmp, use_local=False)
