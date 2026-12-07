@@ -705,6 +705,7 @@ def process_file(input_path, output_path):
                         pass
             zvar.time = 'ocean_time'
             zvar[:] = zsrc[0:1, :, :]
+            print(f'  zeta written (shape={zsrc[0:1, :, :].shape})')
 
         # --- Copy georeferencing variables (lon/lat + mask for spatial plotting) ---
         geo_vars = {
@@ -1094,10 +1095,12 @@ def process_file_regrid(input_path, tracer_path, flow_path, spec: RegridSpec):
             mask_rho, lon_rho, lat_rho, lon_t, lat_t,
             spec.min_valid_fraction,
         )
+        print("  Regridding zeta...", end=" ", flush=True)
         zeta_t = regrid_static(
             zeta, mask_rho, lon_rho, lat_rho, lon_t, lat_t,
             spec.min_valid_fraction,
         )
+        print(f"done {zeta_t.shape}")
 
         tracer_data = {}
         for var_name in TRACER_VARS:
