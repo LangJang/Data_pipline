@@ -62,6 +62,30 @@ def main() -> int:
         mask = mask_full[:: args.stride, :: args.stride]
     units = getattr(var, "units", "")
 
+    surface_var = (var.ndim == 3 and var.dimensions[0] == "ocean_time"
+                   and "depth" not in var.dimensions)
+    if surface_var:
+        data = np.asarray(var[0, :, :], dtype=np.float64)[:: args.stride, :: args.stride]
+        bad = (mask == 0) | ~np.isfinite(data) | (np.abs(data) > 1e30)
+        data = np.where(bad, np.nan, data)
+        finite = data[np.isfinite(data)]
+        vmax = max(float(np.percentile(np.abs(finite), 98)), 1e-6) if finite.size else 1.0
+
+        fig, ax = plt.subplots(figsize=(8.5, 6.5))
+        pm = ax.pcolormesh(lon, lat, data, shading="auto", cmap="RdBu_r",
+                           vmin=-vmax, vmax=vmax, rasterized=True)
+        ax.set_facecolor("0.75")
+        ax.set_aspect("equal")
+        ax.set_title(f"{path.name} — {args.var} [{units}]", fontsize=11)
+        ax.set_xlabel("longitude")
+        ax.set_ylabel("latitude")
+        fig.colorbar(pm, ax=ax, shrink=0.85, pad=0.02)
+        fig.subplots_adjust(left=0.08, right=0.98, top=0.93, bottom=0.08)
+        fig.savefig(out, dpi=130)
+        print(f"预览图已保存: {out}")
+        ds.close()
+        return 0
+
     def layer(idx):
         data = np.asarray(var[0, idx, :, :], dtype=np.float64)[:: args.stride, :: args.stride]
         bad = (mask == 0) | ~np.isfinite(data) | (np.abs(data) > 1e30)
@@ -81,7 +105,7 @@ def main() -> int:
             vmin, vmax = np.percentile(finite, [2, 98])
         else:
             vmin, vmax = 0, 1
-        pm = ax.pcolormesh(lon, lat, data, shading="auto", cmap="RdYlBu_r",
+        pm = ax.pcolormesh(lon, lat, data, shading="auto", cmap="viridis",
                            vmin=vmin, vmax=vmax, rasterized=True)
         ax.set_facecolor("0.75")          # 陆地为灰色
         ax.set_aspect("equal")
@@ -139,8 +163,9 @@ def main() -> int:
         bbox=dict(boxstyle="round", fc="white", ec="0.7", alpha=0.9),
     )
 
-    fig.tight_layout()
-    fig.savefig(out, dpi=130, bbox_inches="tight")
+    fig.subplots_adjust(left=0.06, right=0.98, top=0.93, bottom=0.07,
+                        wspace=0.25, hspace=0.25)
+    fig.savefig(out, dpi=130)
     print(f"预览图已保存: {out}")
     ds.close()
     return 0

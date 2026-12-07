@@ -356,10 +356,12 @@ python scripts/check_roms_regridded_product.py `
 ```powershell
 python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12.nc
 python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12_0.05deg.nc
+python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12_0.05deg.nc --var zeta
 ```
 
 纯 matplotlib，不联网，输出同目录 `<名字>_preview.png`
-（表层 / 200 m / 400 m 分布 + 中心点剖面 + 底层值标注）。原生和 1D 经纬度的重采样 tracer 产物都支持。
+（表层 / 200 m / 400 m 分布 + 中心点剖面 + 底层值标注）。原生和 1D 经纬度的重采样 tracer 产物都支持；
+`--var zeta` 会画 2D 海面高度（没有 depth 维）。
 
 ### 5.5 `scripts/extract_roms_bottom_depth.py`
 
