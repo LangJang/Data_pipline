@@ -115,6 +115,10 @@ ROMS 的 `lon_rho/lat_rho` 虽然是二维数组，但区域网格是可分离�
 $z(s_{\rho,\min}) \approx -0.93\,h$（$h=1000$ m 时相差约 66 m）。
 CMEMS 的 `bottom_depth` 记录的是**最深层中心**。做位置敏感分析时要用 $z$ 而非 $h$。
 
+如果需要单独从原始 4 GB 日文件导出海底深度，`scripts/extract_roms_bottom_depth.py`
+会保持 `h` 的 float64 精度，利用可分离网格写成 1D 经纬度产品，并可选输出
+`bottom_sigma = -z(s_{\rho,\min})`。
+
 ---
 
 ## 3. CMEMS 处理

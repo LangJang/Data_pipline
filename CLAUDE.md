@@ -33,7 +33,7 @@ scs-pipeline --help                       # command list
 scs-pipeline <command> --help             # command options
 python -m scs_pipeline <command>          # same entry point without the console script
 
-pytest                                    # full suite (44 tests)
+pytest                                    # full suite (51 tests)
 pytest tests/test_depth_interp.py -q      # one file
 pytest tests/test_depth_interp.py::test_linear_profile_interpolates_exactly -q
 python tests/run.py                       # fallback runner without pytest
@@ -183,13 +183,20 @@ any FAIL). `scripts/preview_roms_product.py` handles both native and 1D-lat/lon
 regridded tracer files (matplotlib only, no network). `scripts/inspect_cmems_file.py`
 is a fast header/slice dump for new downloads.
 
+`scripts/extract_roms_bottom_depth.py` is a standalone extractor for a raw ROMS
+daily file: it writes `h`/`mask_rho`/`bottom_depth` on a 1D lat/lon grid without
+horizontal interpolation, preserving `h` in float64. Optional flags:
+`--include-sigma-bottom`, `--resolution` + `--method nearest|bilinear`,
+`--no-compression`, `--verify`.
+
 ## Tests
 
 `test_constants.py` keeps YAML and `constants.py` in sync; `test_depth_interp.py` pins
 the ROMS surface-first vertical semantics and exact linear interpolation;
 `test_cmems_layers.py` pins rules R1–R5; `test_settings.py` covers merge order and path
 resolution; `test_roms_regrid.py` pins target axes, bilinear interpolation, sentinel
-handling and output naming; `test_cli_smoke.py` checks command routing and `--help`.
+handling and output naming; `test_roms_bottom_extract.py` covers the standalone
+bottom-depth extractor; `test_cli_smoke.py` checks command routing and `--help`.
 
 ## Performance (measured on this machine, 2026-12)
 

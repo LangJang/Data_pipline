@@ -359,7 +359,39 @@ python scripts/preview_roms_product.py data/processed/roms/roms_avg_20210201Z12_
 纯 matplotlib，不联网，输出同目录 `<名字>_preview.png`
 （表层 / 200 m / 400 m 分布 + 中心点剖面 + 底层值标注）。原生和 1D 经纬度的重采样 tracer 产物都支持。
 
-### 5.5 `scripts/inspect_cmems_file.py`
+### 5.5 `scripts/extract_roms_bottom_depth.py`
+
+从原始 ROMS 日文件（约 4 GB）里只读取 `h/lon_rho/lat_rho/mask_rho`，输出按经纬度索引的海底深度文件，`h` 保持 float64、不做水平插值：
+
+```powershell
+python scripts/extract_roms_bottom_depth.py `
+    -i E:\ROMS\2019\roms_avg_20190101Z12.nc `
+    -o E:\ROMS\2019_processed\roms_bottom_20190101Z12.nc --verify
+```
+
+输出变量：
+
+| 变量 | 含义 |
+|---|---|
+| `latitude` / `longitude` | 1D 坐标，来自 `lat_rho[:, 0]` / `lon_rho[0, :]` |
+| `h` | 原始海底地形，float64，逐值保留 |
+| `mask_rho` | 0/1 陆地-海洋掩码 |
+| `bottom_depth` | `h` 在湿点上的值，陆地为 NaN |
+| `bottom_sigma`（可选） | 最深 sigma 层中心深度，`--include-sigma-bottom` |
+
+可选参数：
+
+| 参数 | 作用 |
+|---|---|
+| `--include-sigma-bottom` | 额外输出 `bottom_sigma`（注意它依赖 float32 的 `zeta`） |
+| `--resolution RES` | 可选重采样到指定经纬度分辨率；默认不插值 |
+| `--method nearest\|bilinear` | 重采样方法；`nearest` 保持源值，`bilinear` 会改变数值 |
+| `--lon-range MIN MAX` / `--lat-range MIN MAX` | 显式目标范围，配合 `--resolution` |
+| `--no-compression` | 关闭 zlib（压缩本身无损） |
+| `--verify` | 写完后读回逐值比较 |
+| `--dry-run` | 只打印计划 |
+
+### 5.6 `scripts/inspect_cmems_file.py`
 
 ```powershell
 python scripts/inspect_cmems_file.py data/raw/cmems/SCS_BGC_PH_2021-02.nc
