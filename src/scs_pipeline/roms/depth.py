@@ -642,14 +642,14 @@ def process_file(input_path, output_path):
             'history',
             f'{datetime.now().strftime("%Y-%m-%d %H:%M:%S")} '
             f'sigma-to-z depth interpolation by depth_interp.py; '
-            f'only depth-level variables retained',
+            f'depth-level variables plus zeta retained',
         )
         dst.setncattr('depth_levels', 'surface, ' + ', '.join(
             [f'{d}m' for d in TARGET_DEPTHS]) + ', bottom')
         dst.setncattr('depth_interpolation', 'linear')
-        dst.setncattr('note', 'Only variables with depth dimension are included. '
-                      'For full fields (zeta, ubar, vbar, static grids, scalars), '
-                      'refer to the original ROMS avg files.')
+        dst.setncattr('note', 'Depth-level variables plus zeta are included. '
+                      'For ubar, vbar, static grids and scalars, refer to the '
+                      'original ROMS avg files.')
 
         # --- Create only necessary dimensions ---
         # Spatial dims needed by the 3D processed variables
@@ -689,6 +689,22 @@ def process_file(input_path, output_path):
                 try: dst_ot.setncattr(attr, ot.getncattr(attr))
                 except Exception: pass
         dst_ot[:] = ot[:]
+
+        # --- Copy free-surface zeta (2D, native RHO grid; first time record) ---
+        if 'zeta' in src.variables:
+            zsrc = src.variables['zeta']
+            zvar = dst.createVariable(
+                'zeta', 'f4', ('ocean_time', 'eta_rho', 'xi_rho'),
+                fill_value=np.float32(ROMS_FILL_VALUE),
+            )
+            for attr in zsrc.ncattrs():
+                if attr != '_FillValue':
+                    try:
+                        zvar.setncattr(attr, zsrc.getncattr(attr))
+                    except Exception:
+                        pass
+            zvar.time = 'ocean_time'
+            zvar[:] = zsrc[0:1, :, :]
 
         # --- Copy georeferencing variables (lon/lat + mask for spatial plotting) ---
         geo_vars = {
@@ -862,8 +878,10 @@ def _target_attrs(spec: RegridSpec, source_path: str, product: str):
 
 
 def _write_tracer(output_path, spec, tracer_data, lon, lat,
-                  bottom_depth, mask, ocean_time, ot_attrs, source_path):
-    """Write the regular-grid tracer product (temp, salt, w)."""
+                  bottom_depth, mask, ocean_time, ot_attrs, source_path,
+                  zeta=None):
+    """Write the regular-grid tracer product (temp, salt, w, zeta)."""
+    output_path = str(output_path)
     variables = {
         name: (("ocean_time", "depth", "latitude", "longitude"),
                np.asarray(array, dtype=np.float32)[np.newaxis, ...])
@@ -892,9 +910,22 @@ def _write_tracer(output_path, spec, tracer_data, lon, lat,
         np.asarray(mask, dtype=np.int8),
         {"long_name": "regridded land-sea mask (1=water)"},
     )
+    if zeta is not None:
+        ds["zeta"] = (
+            ("ocean_time", "latitude", "longitude"),
+            np.asarray(zeta, dtype=np.float32)[np.newaxis, ...],
+            {"long_name": "free-surface",
+             "standard_name": "sea_surface_height_above_geopotential_datum",
+             "units": "meter",
+             "time": "ocean_time",
+             "comment": "bilinearly regridded onto the tracer grid"},
+        )
     ds.attrs = _target_attrs(spec, source_path, "tracer")
 
-    encoding = _float_encoding(list(tracer_data) + ["bottom_depth"])
+    float_names = list(tracer_data) + ["bottom_depth"]
+    if zeta is not None:
+        float_names.append("zeta")
+    encoding = _float_encoding(float_names)
     encoding["ocean_time"] = {"dtype": "float64"}
     tmp = output_path + ".tmp"
     ds.to_netcdf(tmp, format="NETCDF4", engine="netcdf4",
@@ -908,6 +939,7 @@ def _write_flow(output_path, spec, flow_data, lon_u, lat_v, lon, lat,
                 bottom_depth_u, bottom_depth_v, mask_u, mask_v,
                 ocean_time, ot_attrs, source_path):
     """Write the separate C-grid flow product (u, v)."""
+    output_path = str(output_path)
     u = np.asarray(flow_data["u"], dtype=np.float32)
     v = np.asarray(flow_data["v"], dtype=np.float32)
     if u.ndim != 3 or v.ndim != 3:
@@ -1062,6 +1094,10 @@ def process_file_regrid(input_path, tracer_path, flow_path, spec: RegridSpec):
             mask_rho, lon_rho, lat_rho, lon_t, lat_t,
             spec.min_valid_fraction,
         )
+        zeta_t = regrid_static(
+            zeta, mask_rho, lon_rho, lat_rho, lon_t, lat_t,
+            spec.min_valid_fraction,
+        )
 
         tracer_data = {}
         for var_name in TRACER_VARS:
@@ -1135,6 +1171,7 @@ def process_file_regrid(input_path, tracer_path, flow_path, spec: RegridSpec):
         _write_tracer(
             tracer_path, spec, tracer_data, lon_t, lat_t,
             bottom_t, mask_t, ocean_time, ot_attrs, input_path,
+            zeta=zeta_t,
         )
         if flow_path is not None:
             if set(flow_data) != set(FLOW_VARS):

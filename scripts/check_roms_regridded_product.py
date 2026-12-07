@@ -80,6 +80,27 @@ def _bilinear_reference(native: xr.Dataset, var: str, level: int,
     return float(interp([[tlat, tlon]])[0])
 
 
+def _bilinear_reference_2d(native: xr.Dataset, var: str,
+                           tlat: float, tlon: float, grid: str = "rho"):
+    """Same as above but for a 2D field such as zeta (time, eta, xi)."""
+    lon2d = native[f"lon_{grid}"].values
+    lat2d = native[f"lat_{grid}"].values
+    lon1, lat1 = _axes(lon2d, lat2d)
+    field = native[var].values[0, :, :].astype(np.float64)
+    field = np.where(np.abs(field) > 1e30, np.nan, field)
+    jj = int(np.searchsorted(lat1, tlat) - 1)
+    ii = int(np.searchsorted(lon1, tlon) - 1)
+    jj = max(0, min(jj, len(lat1) - 2))
+    ii = max(0, min(ii, len(lon1) - 2))
+    if not np.isfinite(field[jj:jj + 2, ii:ii + 2]).all():
+        return None
+    interp = RegularGridInterpolator(
+        (lat1, lon1), field, method="linear",
+        bounds_error=False, fill_value=np.nan,
+    )
+    return float(interp([[tlat, tlon]])[0])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查 ROMS 水平重采样产物")
     ap.add_argument("tracer", help="tracer 产物路径")
@@ -117,6 +138,12 @@ def main() -> int:
     for name in ("temp", "salt", "w"):
         record(name in tracer.data_vars, f"tracer/变量 {name}",
                "存在" if name in tracer.data_vars else "缺失")
+    if "zeta" in tracer.data_vars:
+        record(True, "tracer/变量 zeta", "存在")
+        record(tracer["zeta"].dims == ("ocean_time", "latitude", "longitude"),
+               "tracer/zeta 维度", str(tracer["zeta"].dims))
+    else:
+        record(None, "tracer/变量 zeta", "缺失（旧产物；重新处理可生成）")
     record(tracer["bottom_depth"].dims == ("latitude", "longitude"),
            "tracer/bottom_depth 维度", str(tracer["bottom_depth"].dims))
     record(tracer["mask_rho"].dims == ("latitude", "longitude"),
@@ -185,6 +212,21 @@ def main() -> int:
             record(compared > 0 and worst <= args.tol,
                    f"数值/tracer {args.var}",
                    f"{compared} 个点，最大误差 {worst:.2e}，容差 {args.tol:g}")
+
+            if "zeta" in tracer.data_vars and "zeta" in native.variables:
+                z_worst = 0.0
+                z_n = 0
+                for j, i, tlat, tlon in points:
+                    ref_z = _bilinear_reference_2d(
+                        native, "zeta", tlat, tlon, "rho")
+                    if ref_z is None or not np.isfinite(ref_z):
+                        continue
+                    got_z = float(tracer["zeta"].values[0, j, i])
+                    if np.isfinite(got_z):
+                        z_worst = max(z_worst, abs(ref_z - got_z))
+                        z_n += 1
+                record(z_n > 0 and z_worst <= 1e-3, "数值/tracer zeta",
+                       f"{z_n} 个点，最大误差 {z_worst:.2e}" if z_n else "无有效点")
 
             if flow is not None:
                 u_worst = v_worst = 0.0

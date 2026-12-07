@@ -200,7 +200,7 @@ roms:
 
 | 文件 | 内容 | 水平结构 |
 |---|---|---|
-| `<名字>_0.05deg.nc` | `temp/salt/w`、`bottom_depth`、`mask_rho` | 1D `latitude × longitude` |
+| `<名字>_0.05deg.nc` | `temp/salt/w`、`zeta`、`bottom_depth`、`mask_rho` | 1D `latitude × longitude` |
 | `<名字>_0.05deg_flow.nc` | `u/v`、`bottom_depth_u/v`、`mask_u/v` | C 网格：u 在 `(eta, xi_u)`，v 在 `(eta_v, xi)`，坐标是 `x/y` 索引，附 2D `lon_u/lat_u/lon_v/lat_v` |
 
 `w` 放在 tracer 里，因为它的水平位置是 RHO 单元中心。`flow_product: none` 时只生成 tracer 文件。`roms.regrid: false` 时保持原来的单文件原生网格。
@@ -273,6 +273,7 @@ run_cmems(settings, time_range=["2021-02-01", "2021-02-28"])
 | 第 15 层 | 最深 sigma 层（值） | 每格点最深有效层（值） |
 | 深度坐标第 15 个值 | `-99999`（标记） | `-99999`（标记） |
 | **底层真实深度** | `bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= 地形 `h`，陆地 NaN） | `bottom_depth(lat, lon)`（= 最深有效层的中心深度） |
+| **海面高度** | `zeta(ocean_time, eta_rho, xi_rho)`；重采样后在 tracer 里为 `(ocean_time, latitude, longitude)` | 无 |
 | 缺失值 | `1e37`（带 `_FillValue`，xarray 读进来是 NaN） | NaN |
 | 水平网格（原生） | 1668×2340 可分离矩形网格（存为 2D） | 0.05° 规则网格，611×882 |
 | 水平网格（`roms.regrid`） | tracer：`latitude × longitude`；flow：u `(eta, xi_u)`、v `(eta_v, xi)` | 同左 |
@@ -285,11 +286,12 @@ run_cmems(settings, time_range=["2021-02-01", "2021-02-28"])
 ### 4.2 字段清单
 
 **ROMS 原生产物**：`depth(15)`、`ocean_time`、`temp/salt/u/v/w (15, eta, xi)`、
-`lon_rho/lat_rho/lon_u/lat_u/lon_v/lat_v`、`mask_rho/mask_u/mask_v`、
-`bottom_depth(eta_rho, xi_rho)`、`bottom_depth_u`、`bottom_depth_v`。
+`zeta(ocean_time, eta_rho, xi_rho)`、`lon_rho/lat_rho/lon_u/lat_u/lon_v/lat_v`、
+`mask_rho/mask_u/mask_v`、`bottom_depth(eta_rho, xi_rho)`、`bottom_depth_u`、`bottom_depth_v`。
 
 **ROMS 重采样 tracer 产物**：`depth(15)`、`ocean_time`、`latitude/longitude`（1D）、
-`temp/salt/w (ocean_time, depth, latitude, longitude)`、`bottom_depth`、`mask_rho`。
+`temp/salt/w (ocean_time, depth, latitude, longitude)`、
+`zeta (ocean_time, latitude, longitude)`、`bottom_depth`、`mask_rho`。
 
 **ROMS 重采样 flow 产物**：`depth(15)`、`ocean_time`、`x_u/y/x/y_v`（索引坐标）、
 `u(ocean_time, depth, eta, xi_u)`、`v(ocean_time, depth, eta_v, xi)`、

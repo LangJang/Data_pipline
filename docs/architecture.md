@@ -88,7 +88,8 @@ $\zeta$ 同理。`w` 的垂向是 `s_w`（46 层），水平仍在 RHO 网格。
 
 ### 2.5 输出
 
-原生模式：15 个层位 + 静态的 `bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= $h$，陆地 NaN），
+原生模式：15 个层位 + 2D `zeta(ocean_time, eta_rho, xi_rho)` + 静态的
+`bottom_depth` / `bottom_depth_u` / `bottom_depth_v`（= $h$，陆地 NaN），
 另带 `lon/lat/mask` 的 rho/u/v 三套坐标。写盘走"临时文件 + 改名"，中途失败不会留下半成品。
 
 ### 2.5.1 水平重采样（`roms.regrid: true`）
@@ -102,12 +103,13 @@ ROMS 的 `lon_rho/lat_rho` 虽然是二维数组，但区域网格是可分离�
 
 | 产物 | 变量 | 水平结构 |
 |---|---|---|
-| `<stem>_<res>deg.nc` | `temp/salt/w`、`bottom_depth`、`mask_rho` | `latitude × longitude` |
+| `<stem>_<res>deg.nc` | `temp/salt/w`、`zeta`、`bottom_depth`、`mask_rho` | `latitude × longitude` |
 | `<stem>_<res>deg_flow.nc` | `u/v`、`bottom_depth_u/v`、`mask_u/v` | u 在 `(eta, xi_u)`，v 在 `(eta_v, xi)`；`x/y` 索引坐标 + 2D 辅助 `lon_u/lat_u/lon_v/lat_v` |
 
 水平插值用双线性。源数据中的陆地、海底以下和 `1e37` 缺测先标记为无效；为了让近岸目标格子仍能使用，
 无效点用最近有效点填充，但目标格子的有效面积比例低于 `roms.min_valid_fraction` 时仍输出缺测。
-`w` 留在 tracer 产物，因为它的水平位置是 RHO 中心；flow 产物只放需要 C 网格交错语义的 `u/v`。
+`w` 和 `zeta` 留在 tracer 产物，因为它们的水平位置是 RHO 中心；`zeta` 没有 depth 维，
+写成 `(ocean_time, latitude, longitude)`。flow 产物只放需要 C 网格交错语义的 `u/v`。
 
 ### 2.6 底层深度的口径
 
@@ -195,7 +197,7 @@ time.calendar = "standard"
 `bottom_depth(_u/_v)`。
 
 **ROMS 重采样 tracer**：`depth(15)`、`ocean_time`、1D `latitude/longitude`、
-`temp/salt/w`、`bottom_depth`、`mask_rho`。
+`temp/salt/w`、`zeta`、`bottom_depth`、`mask_rho`。
 
 **ROMS 重采样 flow**：`depth(15)`、`ocean_time`、索引坐标 `x_u/y/x/y_v`、
 `u/v`、2D `lon_u/lat_u/lon_v/lat_v`、`bottom_depth_u/v`、`mask_u/v`。

@@ -113,6 +113,15 @@ def main() -> int:
     hc = float(src.variables["hc"][0])
     zeta = np.asarray(src.variables["zeta"][0, :, :], dtype=np.float64)
 
+    if "zeta" in dst.variables:
+        raw_z = float(zeta[j, i])
+        out_z = float(np.asarray(dst.variables["zeta"][0, j, i]))
+        ok = (np.isfinite(raw_z) and abs(raw_z) < 1e30
+              and abs(raw_z - out_z) < 1e-6)
+        record(ok, "数值/zeta", f"产物 {out_z:.6f} vs 原始 {raw_z:.6f}")
+    else:
+        record(None, "结构/变量 zeta", "缺失（旧产物；重新处理可生成）")
+
     prof_raw = np.asarray(src.variables[args.var][0, :, j, i], dtype=np.float64)
     z_col = roms_z(zeta, h, s_rho, Cs_r, hc)[:, j, i]
 

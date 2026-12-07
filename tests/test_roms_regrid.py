@@ -9,10 +9,12 @@ import os
 
 import numpy as np
 import pytest
+import xarray as xr
 
 from scs_pipeline.roms.depth import (
     RegridSpec,
     _separable_axes,
+    _write_tracer,
     bilinear_regrid,
     flow_axes,
     output_paths,
@@ -159,3 +161,26 @@ def test_output_paths_native_and_regridded():
         "out", "roms_avg_20210201Z12_0.05deg.nc")
     assert products["flow"] == os.path.join(
         "out", "roms_avg_20210201Z12_0.05deg_flow.nc")
+
+
+def test_write_tracer_includes_zeta(tmp_path):
+    spec = RegridSpec(resolution=0.05, lon_range=(90.0, 90.05),
+                      lat_range=(0.0, 0.05))
+    lon = np.array([90.0, 90.05])
+    lat = np.array([0.0, 0.05])
+    tracer_data = {"temp": np.ones((15, 2, 2), dtype=np.float32)}
+    bottom = np.zeros((2, 2), dtype=np.float32)
+    mask = np.ones((2, 2), dtype=np.int8)
+    zeta = np.array([[0.1, 0.2], [0.3, 0.4]], dtype=np.float32)
+
+    path = tmp_path / "tracer.nc"
+    _write_tracer(
+        path, spec, tracer_data, lon, lat, bottom, mask,
+        np.array([0.0]), {"units": "days since 2000-01-01"},
+        "raw.nc", zeta=zeta,
+    )
+
+    ds = xr.open_dataset(path)
+    assert ds["zeta"].dims == ("ocean_time", "latitude", "longitude")
+    np.testing.assert_allclose(ds["zeta"].values[0], zeta)
+    ds.close()

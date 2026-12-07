@@ -33,7 +33,7 @@ scs-pipeline --help                       # command list
 scs-pipeline <command> --help             # command options
 python -m scs_pipeline <command>          # same entry point without the console script
 
-pytest                                    # full suite (51 tests)
+pytest                                    # full suite (52 tests)
 pytest tests/test_depth_interp.py -q      # one file
 pytest tests/test_depth_interp.py::test_linear_profile_interpolates_exactly -q
 python tests/run.py                       # fallback runner without pytest
@@ -146,7 +146,9 @@ rectilinear despite being 2D: `lon_rho[0, :]` and `lat_rho[:, 0]` are the axes, 
 `_separable_axes` enforces that. Each input then produces two files instead of one:
 
 - `<stem>_<res>deg.nc` — tracer product: `temp/salt/w` on regular
-  `(ocean_time, depth, latitude, longitude)`, plus `bottom_depth` and `mask_rho`.
+  `(ocean_time, depth, latitude, longitude)`, 2D `zeta(ocean_time, latitude,
+  longitude)`, plus `bottom_depth` and `mask_rho`. The native product also carries
+  `zeta(ocean_time, eta_rho, xi_rho)`.
 - `<stem>_<res>deg_flow.nc` — flow product: `u` on `(eta, xi_u)` and `v` on
   `(eta_v, xi)`, i.e. target C-grid faces. Coordinates are index axes
   `x_u/y/x/y_v`; 2D `lon_u/lat_u/lon_v/lat_v` are auxiliary variables. This keeps
@@ -157,8 +159,9 @@ when absent, from the source extent aligned to `grid.resolution`. Resampling is
 bilinear with a valid-fraction mask: missing/sentinel samples are nearest-filled
 only to keep coastal stencils usable, and a target cell is kept only when its
 interpolated valid fraction reaches `roms.min_valid_fraction`.
-`w` stays in the tracer file because its horizontal location is the RHO centre.
-The flow file is skipped when `roms.flow_product: none`.
+`w` and `zeta` stay in the tracer file because their horizontal location is the
+RHO centre; `zeta` has no depth dimension. The flow file is skipped when
+`roms.flow_product: none`.
 
 ## Verifying products
 
