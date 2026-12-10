@@ -1,0 +1,21 @@
+# 2021-02 CMEMS 下载用参数
+#
+#   scs-pipeline --config configs/2021-02.yaml download
+#
+# 注意：ph 只有月平均产品 (P1M-m) 提供，日平均产品 (P1D-m) 里没有 ph。
+# 因此 PH 文件需要单独下载，见 docs/USAGE.md。
+
+cmems:
+  time_range: ["2019-01-01", "2025-12-31"]
+
+  datasets:
+    SCS_BGC_no3_po4_si_2020-2025.nc: [no3, po4, si]
+    SCS_BGC_DO_CHL_2020-2025.nc: [o2, chl]
+    SCS_BGC_PH_2020-2025.nc: [ph]
+
+  download:
+    dataset_id: cmems_mod_glo_bgc_my_0.25deg_P1M-m
+    variables: [ph]
+    time_start: "2019-01-01"
+    time_end: "2025-12-31"
+    output_filename: SCS_BGC_PH_2019-2025.nc

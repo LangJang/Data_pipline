@@ -1,0 +1,28 @@
+# CMEMS 数据处理配置文件 2019-2025
+
+grid:
+  resolution: 0.5          # run_pipeline 没有 --resolution，只能从配置读
+
+cmems:
+  time_range: ["2019-01-01", "2025-12-31"]
+  datasets:
+  #  2019–2025 年的 CMEMS no3_po4_si 数据集，按年份分文件，便于下载和处理。
+    SCS_BGC_no3_po4_si_2019.nc: [no3, po4, si]
+    SCS_BGC_no3_po4_si_2020.nc: [no3, po4, si]
+    SCS_BGC_no3_po4_si_2021.nc: [no3, po4, si]
+    SCS_BGC_no3_po4_si_2022.nc: [no3, po4, si]
+    SCS_BGC_no3_po4_si_2023.nc: [no3, po4, si]
+    SCS_BGC_no3_po4_si_2024.nc: [no3, po4, si]
+    SCS_BGC_no3_po4_si_2025.nc: [no3, po4, si]
+  # 2019–2025 年的 CMEMS DO_CHL 数据集，按年份分文件，便于下载和处理。
+    SCS_BGC_DO_CHL_2019.nc: [o2, chl]
+    SCS_BGC_DO_CHL_2020.nc: [o2, chl]
+    SCS_BGC_DO_CHL_2021.nc: [o2, chl]
+    SCS_BGC_DO_CHL_2022.nc: [o2, chl]
+    SCS_BGC_DO_CHL_2023.nc: [o2, chl]
+    SCS_BGC_DO_CHL_2024.nc: [o2, chl]
+    SCS_BGC_DO_CHL_2025.nc: [o2, chl]
+  #  2019–2025 年的 CMEMS PH 数据集，按年份分文件，便于下载和处理。
+    SCS_BGC_PH_2019-2025.nc: [ph]
+
+  # python scripts/run_pipeline.py --config configs/2019-2025.yaml --stages cmems --cmems-all --dry-run

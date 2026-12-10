@@ -1,0 +1,15 @@
+# CMEMS 数据处理配置文件
+
+cmems:
+
+  # Default time window for the regrid / bottom products (ISO 8601).
+  time_range: ["2019-01-01", "2019-12-31"]
+
+  # Input files for the bottom-layer extraction: filename -> variables.
+  # Filenames must match what `download` produces.
+  datasets:
+    SCS_BGC_no3_po4_si_2023-2025.nc: [no3, po4, si]
+    SCS_BGC_DO_CHL_2025.nc: [o2, chl]
+    SCS_BGC_PH_2023-2025.nc: [ph]
+grid:
+    resolution: 0.1
